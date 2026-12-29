@@ -1,0 +1,734 @@
+<!doctype html>
+<html lang="pt">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Discoteca — Catálogo de CDs</title>
+    <meta
+      name="description"
+      content="PWA mobile-first para catalogar a sua coleção pessoal de CDs offline com leitor de código de barras EAN/UPC, integração MusicBrainz, capas guardadas em IndexedDB e backup em JSON."
+    />
+    <meta property="og:title" content="Discoteca — Catálogo de CDs" />
+    <meta
+      property="og:description"
+      content="PWA mobile-first para catalogar a sua coleção pessoal de CDs offline com leitor de código de barras EAN/UPC, integração MusicBrainz, capas guardadas em IndexedDB e backup em JSON."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <!-- PWA & Mobile Compatibility (Chrome Android / Safari iOS) -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#f4f5f7" id="meta-theme-color" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" id="meta-apple-status" />
+    <meta name="apple-mobile-web-app-title" content="Discoteca" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+
+    <!-- Typography (Google Fonts with clean offline system fallbacks) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Apply stored/system theme before first paint to avoid flash -->
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('discoteca-theme') || 'system';
+          var isDark =
+            pref === 'dark' ||
+            (pref === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+          var themeMeta = document.getElementById('meta-theme-color');
+          if (themeMeta) themeMeta.setAttribute('content', isDark ? '#0e1014' : '#f4f5f7');
+          var appleMeta = document.getElementById('meta-apple-status');
+          if (appleMeta) appleMeta.setAttribute('content', isDark ? 'black-translucent' : 'default');
+        } catch (e) {}
+      })();
+    </script>
+
+    <link rel="stylesheet" href="/styles.css" />
+
+    <!-- html5-qrcode via CDN for EAN/UPC rear-camera barcode scanning -->
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" defer></script>
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <!-- Compact Top Bar (3-zone contract, <=56px) -->
+    <header class="topbar" role="banner">
+      <div class="topbar-inner">
+        <!-- Zone 1: Brand Wordmark -->
+        <button type="button" class="brand" data-nav="collection" aria-label="Ir para a Coleção">
+          <svg class="brand-mark" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+            <rect width="32" height="32" rx="8" fill="#111725" />
+            <circle cx="16" cy="16" r="10.5" fill="#d9e2ef" />
+            <circle cx="16" cy="16" r="5" fill="#1d4ed8" />
+            <circle cx="16" cy="16" r="2.2" fill="#111725" />
+          </svg>
+          <span class="brand-wordmark">Discoteca</span>
+        </button>
+
+        <!-- Zone 2: Desktop Single-Line Navigation -->
+        <nav class="desktop-nav" aria-label="Navegação principal">
+          <button type="button" class="desktop-nav-link is-active" data-nav="collection">Coleção</button>
+          <button type="button" class="desktop-nav-link" data-nav="scanner">Scanner</button>
+          <button type="button" class="desktop-nav-link" data-nav="search">Pesquisar</button>
+          <button type="button" class="desktop-nav-link" data-nav="backup">Backup</button>
+        </nav>
+
+        <!-- Zone 3: Single Primary Action -->
+        <div class="topbar-action">
+          <button type="button" class="btn-primary btn-compact" id="topbar-install-btn" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12" />
+              <path d="m7 10 5 5 5-5" />
+              <path d="M5 21h14" />
+            </svg>
+            <span>Instalar</span>
+          </button>
+          <button type="button" class="btn-primary btn-compact" id="topbar-add-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 5v14" />
+              <path d="M5 12h14" />
+            </svg>
+            <span>Adicionar</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content Workspace -->
+    <main class="main" id="main-content">
+      <!-- ==================== VIEW: COLLECTION ==================== -->
+      <section class="view is-active" id="view-collection" data-view="collection" aria-labelledby="heading-collection">
+        <div class="page-head">
+          <div class="page-head-text">
+            <h1 class="page-title" id="heading-collection">A sua coleção</h1>
+            <p class="collection-meta" id="collection-stats">
+              <span class="tabular">0 CDs</span>
+            </p>
+          </div>
+          <div class="page-head-actions">
+            <button type="button" class="btn-secondary" id="btn-open-manual-add">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14" />
+                <path d="M5 12h14" />
+              </svg>
+              <span>Manual</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Collection Filter Toolbar -->
+        <div class="collection-toolbar" id="collection-toolbar">
+          <div class="search-field">
+            <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              type="search"
+              id="collection-search"
+              class="input-text"
+              placeholder="Filtrar por artista, álbum, ano, editora ou código…"
+              autocomplete="off"
+              enterkeyhint="search"
+              aria-label="Pesquisar na coleção"
+            />
+            <button type="button" class="icon-clear-btn" id="collection-search-clear" hidden aria-label="Limpar pesquisa">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="toolbar-controls">
+            <label class="sr-only" for="collection-sort">Ordenar coleção</label>
+            <select id="collection-sort" class="select-control">
+              <option value="addedDesc">Mais recentes</option>
+              <option value="artistAsc">Artista (A–Z)</option>
+              <option value="titleAsc">Álbum (A–Z)</option>
+              <option value="yearDesc">Ano (recente)</option>
+              <option value="yearAsc">Ano (antigo)</option>
+            </select>
+
+            <div class="segmented" role="group" aria-label="Vista da coleção">
+              <button type="button" class="segmented-btn is-active" data-layout="grid" aria-label="Vista em grelha" aria-pressed="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1" />
+                  <rect x="14" y="3" width="7" height="7" rx="1" />
+                  <rect x="3" y="14" width="7" height="7" rx="1" />
+                  <rect x="14" y="14" width="7" height="7" rx="1" />
+                </svg>
+              </button>
+              <button type="button" class="segmented-btn" data-layout="list" aria-label="Vista em lista" aria-pressed="false">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="8" y1="6" x2="21" y2="6" />
+                  <line x1="8" y1="12" x2="21" y2="12" />
+                  <line x1="8" y1="18" x2="21" y2="18" />
+                  <circle cx="4" cy="6" r="1" fill="currentColor" />
+                  <circle cx="4" cy="12" r="1" fill="currentColor" />
+                  <circle cx="4" cy="18" r="1" fill="currentColor" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <p class="filter-summary" id="filter-summary" hidden></p>
+
+        <!-- Empty State (no CDs yet) -->
+        <div class="empty-state" id="collection-empty">
+          <div class="empty-disc-art" aria-hidden="true">
+            <svg width="72" height="72" viewBox="0 0 80 80" fill="none">
+              <circle cx="40" cy="40" r="36" fill="var(--surface-sunken)" stroke="var(--border)" stroke-width="1.5" />
+              <circle cx="40" cy="40" r="24" stroke="var(--border)" stroke-width="1" stroke-dasharray="3 4" />
+              <circle cx="40" cy="40" r="13" fill="var(--surface)" stroke="var(--accent)" stroke-width="2" />
+              <circle cx="40" cy="40" r="5" fill="var(--canvas)" stroke="var(--border)" stroke-width="1.5" />
+            </svg>
+          </div>
+          <h2 class="empty-title">Ainda não há CDs catalogados</h2>
+          <p class="empty-desc">
+            Leia o código de barras EAN/UPC da capa com a câmara, pesquise no MusicBrainz ou registe um disco manualmente. Tudo fica guardado offline neste dispositivo.
+          </p>
+          <div class="empty-actions">
+            <button type="button" class="btn-primary" data-nav="scanner">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+                <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+                <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+                <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+                <path d="M7 12h10" />
+              </svg>
+              <span>Ler código de barras</span>
+            </button>
+            <button type="button" class="btn-secondary" data-nav="search">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <span>Pesquisar álbum</span>
+            </button>
+            <button type="button" class="btn-ghost" id="btn-empty-manual">Registar manualmente</button>
+          </div>
+        </div>
+
+        <!-- No Matches State (filter active) -->
+        <div class="empty-state" id="collection-no-results" hidden>
+          <h2 class="empty-title">Nenhum CD corresponde à pesquisa</h2>
+          <p class="empty-desc">Tente outro termo ou limpe o filtro para ver toda a coleção.</p>
+          <button type="button" class="btn-secondary" id="btn-reset-filter">Limpar pesquisa</button>
+        </div>
+
+        <!-- Collection Items Container -->
+        <div class="cd-grid" id="collection-grid" aria-live="polite"></div>
+      </section>
+
+      <!-- ==================== VIEW: SCANNER ==================== -->
+      <section class="view" id="view-scanner" data-view="scanner" aria-labelledby="heading-scanner" hidden>
+        <div class="page-head">
+          <div class="page-head-text">
+            <h1 class="page-title" id="heading-scanner">Leitor de código de barras</h1>
+            <p class="page-subtitle">Aponte a câmara traseira para o código EAN ou UPC na contracapa do CD.</p>
+          </div>
+        </div>
+
+        <div class="scanner-layout">
+          <div class="panel scanner-panel">
+            <div class="scanner-stage" id="scanner-stage">
+              <div id="qr-reader" class="qr-reader"></div>
+              <div class="scanner-placeholder" id="scanner-placeholder">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+                  <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+                  <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+                  <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+                  <line x1="7" y1="8" x2="7" y2="16" />
+                  <line x1="10" y1="8" x2="10" y2="16" />
+                  <line x1="14" y1="8" x2="14" y2="16" />
+                  <line x1="17" y1="8" x2="17" y2="16" />
+                </svg>
+                <p>A câmara está desligada.</p>
+                <span class="hint">Compatível com Chrome Android e Safari iOS (HTTPS).</span>
+              </div>
+              <div class="scanner-reticle" id="scanner-reticle" hidden aria-hidden="true">
+                <span class="reticle-corner tl"></span>
+                <span class="reticle-corner tr"></span>
+                <span class="reticle-corner bl"></span>
+                <span class="reticle-corner br"></span>
+                <span class="reticle-line"></span>
+              </div>
+            </div>
+
+            <div class="scanner-controls">
+              <button type="button" class="btn-primary" id="btn-start-scan">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                  <circle cx="12" cy="13" r="3" />
+                </svg>
+                <span>Abrir câmara</span>
+              </button>
+              <button type="button" class="btn-secondary" id="btn-stop-scan" hidden>
+                <span>Parar câmara</span>
+              </button>
+              <button type="button" class="btn-secondary" id="btn-toggle-torch" hidden aria-pressed="false">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
+                </svg>
+                <span>Lanterna</span>
+              </button>
+            </div>
+
+            <div class="scanner-options">
+              <label class="checkbox-label">
+                <input type="checkbox" id="toggle-scan-sound" checked />
+                <span>Som e vibração ao detetar código</span>
+              </label>
+            </div>
+
+            <div class="inline-notice" id="scanner-message" hidden role="status"></div>
+          </div>
+
+          <div class="scanner-side">
+            <!-- Manual Barcode Entry -->
+            <div class="panel">
+              <h2 class="panel-title">Introduzir código manualmente</h2>
+              <p class="panel-desc">Se o código estiver riscado ou sem câmara disponível, digite os números do EAN-13 ou UPC.</p>
+              <form id="barcode-form" class="barcode-form" novalidate>
+                <label class="sr-only" for="barcode-input">Código de barras EAN ou UPC</label>
+                <input
+                  type="text"
+                  id="barcode-input"
+                  class="input-text input-mono"
+                  inputmode="numeric"
+                  placeholder="Ex.: 0724384299927"
+                  autocomplete="off"
+                />
+                <button type="submit" class="btn-primary">Procurar</button>
+              </form>
+            </div>
+
+            <!-- Lookup Results from Barcode -->
+            <div class="panel" id="barcode-results-panel" hidden>
+              <div class="panel-head-row">
+                <h2 class="panel-title" id="barcode-results-title">Resultados</h2>
+                <button type="button" class="btn-ghost btn-sm" id="btn-clear-barcode-results">Limpar</button>
+              </div>
+              <div id="barcode-results-status" class="loading-row" hidden>
+                <span class="spinner" aria-hidden="true"></span>
+                <span>A consultar MusicBrainz…</span>
+              </div>
+              <div class="results-list" id="barcode-results-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW: SEARCH MUSICBRAINZ ==================== -->
+      <section class="view" id="view-search" data-view="search" aria-labelledby="heading-search" hidden>
+        <div class="page-head">
+          <div class="page-head-text">
+            <h1 class="page-title" id="heading-search">Pesquisar no MusicBrainz</h1>
+            <p class="page-subtitle">Encontre álbuns por artista, título ou código. A capa é transferida e guardada offline como Blob.</p>
+          </div>
+        </div>
+
+        <div class="panel">
+          <form id="mb-search-form" class="mb-search-form" novalidate>
+            <div class="form-grid-2">
+              <div class="field-group">
+                <label for="mb-artist-input" class="field-label">Artista</label>
+                <input
+                  type="text"
+                  id="mb-artist-input"
+                  class="input-text"
+                  placeholder="Ex.: Radiohead, Xutos & Pontapés"
+                  autocomplete="off"
+                  enterkeyhint="search"
+                />
+              </div>
+              <div class="field-group">
+                <label for="mb-album-input" class="field-label">Álbum ou título</label>
+                <input
+                  type="text"
+                  id="mb-album-input"
+                  class="input-text"
+                  placeholder="Ex.: OK Computer"
+                  autocomplete="off"
+                  enterkeyhint="search"
+                />
+              </div>
+            </div>
+
+            <div class="form-actions-row">
+              <button type="submit" class="btn-primary" id="btn-mb-search">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+                <span>Pesquisar</span>
+              </button>
+              <button type="button" class="btn-ghost" id="btn-search-manual-fallback">
+                Adicionar manualmente
+              </button>
+              <span class="rate-hint" id="mb-queue-hint">Limite respeitado: 1 pedido/segundo</span>
+            </div>
+          </form>
+
+          <div class="quick-queries" aria-label="Exemplos rápidos de pesquisa">
+            <span class="quick-label">Sugestões:</span>
+            <button type="button" class="quick-btn" data-artist="Pink Floyd" data-album="The Dark Side of the Moon">Pink Floyd</button>
+            <button type="button" class="quick-btn" data-artist="Radiohead" data-album="OK Computer">Radiohead</button>
+            <button type="button" class="quick-btn" data-artist="Xutos & Pontapés" data-album="">Xutos & Pontapés</button>
+            <button type="button" class="quick-btn" data-artist="Miles Davis" data-album="Kind of Blue">Miles Davis</button>
+          </div>
+        </div>
+
+        <div id="mb-search-status" class="loading-banner" hidden role="status">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="mb-search-status-text">A consultar MusicBrainz…</span>
+        </div>
+
+        <div class="inline-notice" id="mb-search-error" hidden role="alert"></div>
+
+        <div class="results-grid" id="mb-results-list" aria-live="polite"></div>
+      </section>
+
+      <!-- ==================== VIEW: BACKUP & SETTINGS ==================== -->
+      <section class="view" id="view-backup" data-view="backup" aria-labelledby="heading-backup" hidden>
+        <div class="page-head">
+          <div class="page-head-text">
+            <h1 class="page-title" id="heading-backup">Backup e definições</h1>
+            <p class="page-subtitle">Os seus discos e capas vivem exclusivamente na memória local deste dispositivo (IndexedDB).</p>
+          </div>
+        </div>
+
+        <div class="backup-grid">
+          <!-- Storage Summary -->
+          <div class="panel">
+            <h2 class="panel-title">Armazenamento local</h2>
+            <dl class="stats-list">
+              <div class="stats-row">
+                <dt>CDs guardados</dt>
+                <dd class="tabular" id="stat-total-cds">0</dd>
+              </div>
+              <div class="stats-row">
+                <dt>Com capa offline</dt>
+                <dd class="tabular" id="stat-covers-count">0</dd>
+              </div>
+              <div class="stats-row">
+                <dt>Artistas distintos</dt>
+                <dd class="tabular" id="stat-artists-count">0</dd>
+              </div>
+              <div class="stats-row">
+                <dt>Espaço utilizado</dt>
+                <dd class="tabular" id="stat-storage-usage">—</dd>
+              </div>
+              <div class="stats-row">
+                <dt>Proteção contra limpeza</dt>
+                <dd id="stat-storage-persist">A verificar…</dd>
+              </div>
+            </dl>
+            <div class="panel-footer-actions">
+              <button type="button" class="btn-secondary" id="btn-request-persist" hidden>
+                Pedir armazenamento persistente
+              </button>
+            </div>
+          </div>
+
+          <!-- Export Backup -->
+          <div class="panel">
+            <h2 class="panel-title">Exportar backup em JSON</h2>
+            <p class="panel-desc">
+              Descarregue um ficheiro JSON com todos os registos da coleção para guardar em segurança ou transferir para outro telemóvel.
+            </p>
+            <label class="checkbox-label panel-checkbox">
+              <input type="checkbox" id="export-include-covers" checked />
+              <span>Incluir capas offline no ficheiro (recomendado)</span>
+            </label>
+            <div class="panel-footer-actions">
+              <button type="button" class="btn-primary" id="btn-export-json">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span>Exportar JSON</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Import Backup -->
+          <div class="panel">
+            <h2 class="panel-title">Importar backup em JSON</h2>
+            <p class="panel-desc">
+              Restaure ou combine um ficheiro exportado pela Discoteca. Pode escolher mesclar sem duplicar ou substituir a coleção atual.
+            </p>
+            <input type="file" id="import-json-input" accept="application/json,.json" hidden />
+            <div class="panel-footer-actions">
+              <button type="button" class="btn-secondary" id="btn-trigger-import">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+                <span>Selecionar ficheiro JSON</span>
+              </button>
+            </div>
+
+            <!-- Inline Import Confirmation -->
+            <div class="import-preview" id="import-preview" hidden>
+              <p class="import-preview-text" id="import-preview-text"></p>
+              <div class="import-mode-group" role="radiogroup" aria-label="Modo de importação">
+                <label class="radio-label">
+                  <input type="radio" name="import-mode" value="merge" checked />
+                  <span>Mesclar com a coleção atual (evitar duplicados)</span>
+                </label>
+                <label class="radio-label">
+                  <input type="radio" name="import-mode" value="replace" />
+                  <span>Substituir toda a coleção atual</span>
+                </label>
+              </div>
+              <div class="panel-footer-actions">
+                <button type="button" class="btn-primary" id="btn-confirm-import">Confirmar importação</button>
+                <button type="button" class="btn-ghost" id="btn-cancel-import">Cancelar</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Appearance & Install -->
+          <div class="panel">
+            <h2 class="panel-title">Aparência</h2>
+            <p class="panel-desc">Escolha entre o tema claro, escuro ou seguir as definições do sistema.</p>
+            <div class="segmented segmented-wide" role="group" aria-label="Tema da interface">
+              <button type="button" class="segmented-btn" data-theme-choice="system">Sistema</button>
+              <button type="button" class="segmented-btn" data-theme-choice="light">Claro</button>
+              <button type="button" class="segmented-btn" data-theme-choice="dark">Escuro</button>
+            </div>
+
+            <div class="install-box" id="backup-install-box" hidden>
+              <div class="divider"></div>
+              <h3 class="sub-panel-title">Instalar no ecrã principal</h3>
+              <p class="panel-desc" id="backup-install-desc">
+                Adicione a Discoteca ao ecrã inicial para abrir em ecrã completo e consultar a coleção offline.
+              </p>
+              <button type="button" class="btn-primary" id="btn-backup-install">Instalar aplicação</button>
+            </div>
+          </div>
+
+          <!-- Danger Zone -->
+          <div class="panel panel-danger-zone">
+            <h2 class="panel-title">Limpar dados locais</h2>
+            <p class="panel-desc">Remove todos os CDs e capas armazenados neste dispositivo. Recomenda-se exportar um backup antes.</p>
+            <div class="panel-footer-actions" id="clear-all-initial">
+              <button type="button" class="btn-danger-outline" id="btn-clear-all-ask">Apagar toda a coleção</button>
+            </div>
+            <div class="inline-confirm" id="clear-all-confirm" hidden>
+              <p class="inline-confirm-text">Tem a certeza? Esta ação não pode ser anulada.</p>
+              <div class="panel-footer-actions">
+                <button type="button" class="btn-danger" id="btn-clear-all-confirm">Sim, apagar tudo</button>
+                <button type="button" class="btn-ghost" id="btn-clear-all-cancel">Cancelar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Mobile Fixed Bottom Tab Bar (Thumb Zone) -->
+    <nav class="bottom-nav" aria-label="Navegação inferior">
+      <button type="button" class="bottom-nav-item is-active" data-nav="collection" aria-current="page">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <circle cx="12" cy="12" r="2.5" />
+          <path d="M12 3a9 9 0 0 1 6.36 2.64" />
+        </svg>
+        <span>Coleção</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="scanner">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+          <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+          <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+          <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+          <line x1="7" y1="12" x2="17" y2="12" />
+        </svg>
+        <span>Scanner</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="search">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.3-4.3" />
+        </svg>
+        <span>Pesquisar</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="backup">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        <span>Backup</span>
+      </button>
+    </nav>
+
+    <!-- Offline Indicator Banner -->
+    <div class="offline-banner" id="offline-banner" hidden role="status" aria-live="polite">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="1" y1="1" x2="23" y2="23" />
+        <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55" />
+        <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39" />
+        <path d="M10.71 5.05A16 16 0 0 1 22.58 9" />
+        <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88" />
+        <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+        <line x1="12" y1="20" x2="12.01" y2="20" />
+      </svg>
+      <span>Modo offline — a usar dados guardados neste dispositivo.</span>
+    </div>
+
+    <!-- ==================== MODAL: CD DETAIL SHEET ==================== -->
+    <div class="modal-backdrop" id="detail-modal" hidden role="dialog" aria-modal="true" aria-labelledby="detail-title">
+      <div class="sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <span class="sheet-kicker">Detalhes do CD</span>
+          <button type="button" class="icon-btn" data-close-modal="detail-modal" aria-label="Fechar detalhes">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="sheet-body" id="detail-body">
+          <div class="detail-hero">
+            <div class="detail-cover-wrap" id="detail-cover-wrap"></div>
+            <div class="detail-heading">
+              <h2 class="detail-title" id="detail-title"></h2>
+              <p class="detail-artist" id="detail-artist"></p>
+              <p class="detail-meta-line" id="detail-meta-line"></p>
+            </div>
+          </div>
+
+          <dl class="stats-list detail-specs" id="detail-specs"></dl>
+
+          <div class="detail-notes" id="detail-notes-wrap" hidden>
+            <h3 class="sub-panel-title">Notas</h3>
+            <p id="detail-notes"></p>
+          </div>
+
+          <input type="file" id="detail-cover-file" accept="image/*" hidden />
+
+          <div class="detail-actions">
+            <button type="button" class="btn-secondary" id="btn-detail-edit">Editar dados</button>
+            <button type="button" class="btn-secondary" id="btn-detail-fetch-cover">Procurar capa</button>
+            <button type="button" class="btn-secondary" id="btn-detail-upload-cover">Enviar foto</button>
+          </div>
+
+          <div class="detail-delete-zone">
+            <button type="button" class="btn-danger-outline" id="btn-detail-delete-ask">Eliminar da coleção</button>
+            <div class="inline-confirm" id="detail-delete-confirm" hidden>
+              <p class="inline-confirm-text">Remover este CD do catálogo?</p>
+              <div class="panel-footer-actions">
+                <button type="button" class="btn-danger" id="btn-detail-delete-yes">Eliminar</button>
+                <button type="button" class="btn-ghost" id="btn-detail-delete-no">Cancelar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: ADD / EDIT CD SHEET ==================== -->
+    <div class="modal-backdrop" id="edit-modal" hidden role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+      <div class="sheet">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <h2 class="sheet-title" id="edit-modal-title">Adicionar CD</h2>
+          <button type="button" class="icon-btn" data-close-modal="edit-modal" aria-label="Fechar formulário">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+        <form id="cd-edit-form" class="sheet-body" novalidate>
+          <input type="hidden" id="edit-id" />
+          <div class="field-group">
+            <label for="edit-artist" class="field-label">Artista *</label>
+            <input type="text" id="edit-artist" class="input-text" required placeholder="Nome do artista ou banda" />
+          </div>
+          <div class="field-group">
+            <label for="edit-title" class="field-label">Álbum *</label>
+            <input type="text" id="edit-title" class="input-text" required placeholder="Título do álbum" />
+          </div>
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label for="edit-year" class="field-label">Ano</label>
+              <input type="text" id="edit-year" class="input-text input-mono" inputmode="numeric" maxlength="4" placeholder="1997" />
+            </div>
+            <div class="field-group">
+              <label for="edit-label" class="field-label">Editora</label>
+              <input type="text" id="edit-label" class="input-text" placeholder="Ex.: Parlophone" />
+            </div>
+          </div>
+          <div class="form-grid-2">
+            <div class="field-group">
+              <label for="edit-barcode" class="field-label">Código de barras</label>
+              <input type="text" id="edit-barcode" class="input-text input-mono" inputmode="numeric" placeholder="EAN / UPC" />
+            </div>
+            <div class="field-group">
+              <label for="edit-location" class="field-label">Prateleira / Local</label>
+              <input type="text" id="edit-location" class="input-text" placeholder="Ex.: Sala, Estante A" />
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="edit-notes" class="field-label">Notas pessoais</label>
+            <textarea id="edit-notes" class="input-text input-textarea" rows="3" placeholder="Edição especial, estado do disco, onde comprou…"></textarea>
+          </div>
+          <div class="field-group" id="edit-cover-upload-group">
+            <label for="edit-cover-input" class="field-label">Fotografia da capa (opcional)</label>
+            <input type="file" id="edit-cover-input" class="file-input" accept="image/*" />
+          </div>
+          <div class="sheet-footer">
+            <button type="submit" class="btn-primary btn-block" id="btn-edit-save">Guardar CD</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: iOS INSTALL GUIDE ==================== -->
+    <div class="modal-backdrop" id="ios-install-modal" hidden role="dialog" aria-modal="true" aria-labelledby="ios-install-title">
+      <div class="sheet sheet-compact">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <h2 class="sheet-title" id="ios-install-title">Instalar no iPhone ou iPad</h2>
+          <button type="button" class="icon-btn" data-close-modal="ios-install-modal" aria-label="Fechar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="sheet-body">
+          <ol class="ios-steps">
+            <li>Toque no ícone <strong>Partilhar</strong> na barra inferior do Safari.</li>
+            <li>Desloque a lista e escolha <strong>Adicionar ao ecrã principal</strong>.</li>
+            <li>Confirme tocando em <strong>Adicionar</strong> no canto superior direito.</li>
+          </ol>
+          <button type="button" class="btn-primary btn-block" data-close-modal="ios-install-modal">Entendido</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Stack -->
+    <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="true"></div>
+  </body>
+</html>

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Discoteca">
+  <rect width="128" height="128" rx="28" fill="#111725"/>
+  <defs>
+    <linearGradient id="cd-sheen" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e5eaf2"/>
+      <stop offset="35%" stop-color="#bcc8dc"/>
+      <stop offset="55%" stop-color="#eef2f8"/>
+      <stop offset="78%" stop-color="#93b4f0"/>
+      <stop offset="100%" stop-color="#dbe4f3"/>
+    </linearGradient>
+    <radialGradient id="cd-inner" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#111725"/>
+      <stop offset="38%" stop-color="#111725"/>
+      <stop offset="40%" stop-color="#1d4ed8"/>
+      <stop offset="68%" stop-color="#1d4ed8"/>
+      <stop offset="70%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#f1f5f9"/>
+    </radialGradient>
+  </defs>
+  <circle cx="64" cy="64" r="44" fill="url(#cd-sheen)"/>
+  <circle cx="64" cy="64" r="42" fill="none" stroke="#1d4ed8" stroke-width="1.5" stroke-opacity="0.5"/>
+  <circle cx="64" cy="64" r="24" fill="url(#cd-inner)"/>
+  <circle cx="64" cy="64" r="9.5" fill="#111725"/>
+</svg>

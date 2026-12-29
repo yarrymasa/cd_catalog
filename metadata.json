@@ -1,0 +1,6 @@
+{
+  "name": "Discoteca",
+  "description": "PWA mobile-first para catalogar a sua coleção pessoal de CDs offline com leitor de código de barras EAN/UPC, integração MusicBrainz, capas guardadas em IndexedDB e backup em JSON.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
