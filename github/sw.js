@@ -1,7 +1,7 @@
 'use strict';
 
-const CACHE_VERSION = 'discoteca-shell-v3';
-const RUNTIME_CACHE = 'discoteca-runtime-v3';
+const CACHE_VERSION = 'discoteca-shell-v4';
+const RUNTIME_CACHE = 'discoteca-runtime-v4';
 
 const APP_SHELL = [
   './',
@@ -56,6 +56,8 @@ self.addEventListener('message', (event) => {
 
 function isExternalApiRequest(url) {
   return (
+    url.hostname === 'api.discogs.com' ||
+    url.hostname.endsWith('.discogs.com') ||
     url.hostname === 'musicbrainz.org' ||
     url.hostname.endsWith('.musicbrainz.org') ||
     url.hostname === 'coverartarchive.org' ||

@@ -6,12 +6,12 @@
     <title>Discoteca — Catálogo de CDs</title>
     <meta
       name="description"
-      content="PWA mobile-first para catalogar a sua coleção pessoal de CDs offline com leitor de código de barras EAN/UPC, integração MusicBrainz, capas guardadas em IndexedDB e backup em JSON."
+      content="PWA mobile-first para catalogar a sua coleção pessoal de CDs offline com leitor de código de barras EAN/UPC, integração Discogs, capas guardadas em IndexedDB e backup em JSON."
     />
     <meta property="og:title" content="Discoteca — Catálogo de CDs" />
     <meta
       property="og:description"
-      content="PWA mobile-first para catalogar a sua coleção pessoal de CDs offline com leitor de código de barras EAN/UPC, integração MusicBrainz, capas guardadas em IndexedDB e backup em JSON."
+      content="PWA mobile-first para catalogar a sua coleção pessoal de CDs offline com leitor de código de barras EAN/UPC, integração Discogs, capas guardadas em IndexedDB e backup em JSON."
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -1784,6 +1784,79 @@ button {
   color: var(--ink);
 }
 
+/* Discogs Token Notice & Password Field */
+.token-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  color: var(--ink);
+}
+
+.token-banner-text {
+  margin: 0;
+  flex: 1;
+  min-width: 200px;
+}
+
+.password-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.password-row .input-text {
+  flex: 1;
+  padding-right: 48px;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+  border-radius: var(--radius-sm);
+}
+
+.password-toggle-btn:hover {
+  color: var(--ink);
+}
+
+.token-status-line {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  margin: 0 0 12px;
+}
+
+.token-status-line.is-ok {
+  color: var(--success);
+}
+
+.token-status-line.is-missing {
+  color: var(--warning);
+}
+
+.token-help-link {
+  color: var(--accent);
+  text-decoration: underline;
+  font-weight: 500;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1936,7 +2009,7 @@ button {
           </div>
           <h2 class="empty-title">Ainda não há CDs catalogados</h2>
           <p class="empty-desc">
-            Leia o código de barras EAN/UPC da capa com a câmara, pesquise no MusicBrainz ou registe um disco manualmente. Tudo fica guardado offline neste dispositivo.
+            Leia o código de barras EAN/UPC da capa com a câmara, pesquise no Discogs ou registe um disco manualmente. Tudo fica guardado offline neste dispositivo.
           </p>
           <div class="empty-actions">
             <button type="button" class="btn-primary" data-nav="scanner">
@@ -2063,7 +2136,7 @@ button {
               </div>
               <div id="barcode-results-status" class="loading-row" hidden>
                 <span class="spinner" aria-hidden="true"></span>
-                <span>A consultar MusicBrainz…</span>
+                <span>A consultar Discogs…</span>
               </div>
               <div class="results-list" id="barcode-results-list"></div>
             </div>
@@ -2071,13 +2144,18 @@ button {
         </div>
       </section>
 
-      <!-- ==================== VIEW: SEARCH MUSICBRAINZ ==================== -->
+      <!-- ==================== VIEW: SEARCH DISCOGS ==================== -->
       <section class="view" id="view-search" data-view="search" aria-labelledby="heading-search" hidden>
         <div class="page-head">
           <div class="page-head-text">
-            <h1 class="page-title" id="heading-search">Pesquisar no MusicBrainz</h1>
-            <p class="page-subtitle">Encontre álbuns por artista, título ou código. A capa é transferida e guardada offline como Blob.</p>
+            <h1 class="page-title" id="heading-search">Pesquisar no Discogs</h1>
+            <p class="page-subtitle">Encontre álbuns por artista ou título. A capa é transferida e guardada offline como Blob.</p>
           </div>
+        </div>
+
+        <div class="token-banner" id="search-token-banner" hidden>
+          <p class="token-banner-text">Para pesquisar no Discogs, insira o seu token pessoal de acesso (guardado apenas neste dispositivo).</p>
+          <button type="button" class="btn-primary btn-sm" id="btn-search-open-token">Inserir token Discogs</button>
         </div>
 
         <div class="panel">
@@ -2133,7 +2211,7 @@ button {
 
         <div id="mb-search-status" class="loading-banner" hidden role="status">
           <span class="spinner" aria-hidden="true"></span>
-          <span id="mb-search-status-text">A consultar MusicBrainz…</span>
+          <span id="mb-search-status-text">A consultar Discogs…</span>
         </div>
 
         <div class="inline-notice" id="mb-search-error" hidden role="alert"></div>
@@ -2151,6 +2229,19 @@ button {
         </div>
 
         <div class="backup-grid">
+          <!-- Discogs API Token -->
+          <div class="panel">
+            <h2 class="panel-title">Token da API Discogs</h2>
+            <p class="panel-desc">
+              Necessário para pesquisar CDs e códigos de barras no Discogs. É guardado apenas neste dispositivo e nunca é incluído no backup JSON.
+            </p>
+            <p class="token-status-line" id="backup-token-status">Por configurar</p>
+            <div class="panel-footer-actions">
+              <button type="button" class="btn-primary" id="btn-backup-open-token">Inserir token</button>
+              <button type="button" class="btn-ghost" id="btn-backup-remove-token" hidden>Remover token</button>
+            </div>
+          </div>
+
           <!-- Storage Summary -->
           <div class="panel">
             <h2 class="panel-title">Armazenamento local</h2>
@@ -2467,6 +2558,51 @@ button {
       </div>
     </div>
 
+    <!-- ==================== MODAL: DISCOGS TOKEN PROMPT ==================== -->
+    <div class="modal-backdrop" id="discogs-token-modal" hidden role="dialog" aria-modal="true" aria-labelledby="discogs-token-title">
+      <div class="sheet sheet-compact">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <h2 class="sheet-title" id="discogs-token-title">Token do Discogs</h2>
+          <button type="button" class="icon-btn" data-close-modal="discogs-token-modal" aria-label="Fechar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18" />
+              <path d="m6 6 12 12" />
+            </svg>
+          </button>
+        </div>
+        <form id="discogs-token-form" class="sheet-body" novalidate>
+          <p class="panel-desc" style="margin:0;">
+            Crie um token gratuito em <a class="token-help-link" href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener noreferrer">discogs.com/settings/developers</a> (botão <strong>Generate new token</strong>) e cole-o abaixo. O token fica guardado apenas localmente neste navegador.
+          </p>
+          <div class="field-group">
+            <label for="discogs-token-input" class="field-label">Personal Access Token</label>
+            <div class="password-row">
+              <input
+                type="password"
+                id="discogs-token-input"
+                class="input-text input-mono"
+                placeholder="Cole aqui o seu token Discogs"
+                autocomplete="off"
+                spellcheck="false"
+                autocapitalize="off"
+              />
+              <button type="button" class="password-toggle-btn" id="btn-toggle-token-visibility" aria-label="Mostrar ou ocultar token" aria-pressed="false">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div class="sheet-footer" style="display:flex;gap:10px;">
+            <button type="submit" class="btn-primary" style="flex:1;">Guardar token</button>
+            <button type="button" class="btn-secondary" data-close-modal="discogs-token-modal">Cancelar</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- Toast Stack -->
     <div class="toast-container" id="toast-container" aria-live="polite" aria-atomic="true"></div>
       <script>
@@ -2474,8 +2610,8 @@ button {
    Discoteca — Pure Vanilla JavaScript PWA
    Features:
    - Rear-camera EAN/UPC barcode scanner (html5-qrcode CDN, playsinline & muted)
-   - MusicBrainz public API client with strict 1 req/sec FIFO rate limiter
-   - Cover Art Archive download & local storage as offline Blob in IndexedDB
+   - Discogs API client with user Personal Access Token & 1 req/sec rate limiter
+   - Cover image download & local storage as offline Blob in IndexedDB
    - navigator.storage.persist() on startup + storage quota indicator
    - Diacritic-insensitive collection search, sorting, grid/list views
    - Full JSON backup export & validated import (merge or replace)
@@ -2491,12 +2627,12 @@ button {
   const DB_NAME = 'DiscotecaDB';
   const DB_VERSION = 1;
   const STORE_NAME = 'cds';
-  const MB_BASE = 'https://musicbrainz.org/ws/2';
-  const CAA_BASE = 'https://coverartarchive.org';
-  const MB_MIN_INTERVAL_MS = 1100; // Strict >= 1 request per second
+  const DISCOGS_BASE = 'https://api.discogs.com';
+  const DISCOGS_MIN_INTERVAL_MS = 1100; // Strict >= 1 request per second
   const MAX_COVER_PX = 520;
   const THEME_KEY = 'discoteca-theme';
   const LAYOUT_KEY = 'discoteca-layout';
+  const DISCOGS_TOKEN_KEY = 'discoteca-discogs-token';
 
   const state = {
     db: null,
@@ -2504,6 +2640,8 @@ button {
     currentView: 'collection',
     layout: loadPref(LAYOUT_KEY, 'grid'),
     theme: loadPref(THEME_KEY, 'system'),
+    discogsToken: loadPref(DISCOGS_TOKEN_KEY, ''),
+    pendingAfterToken: null,
     searchQuery: '',
     sortBy: 'addedDesc',
     activeDetailId: null,
@@ -2528,8 +2666,8 @@ button {
     audioCtx: null
   };
 
-  // MusicBrainz request queue (strict 1 req/s)
-  const mbQueue = {
+  // Discogs request queue (strict 1 req/s)
+  const discogsQueue = {
     chain: Promise.resolve(),
     lastRequestAt: 0
   };
@@ -2611,11 +2749,13 @@ button {
   }
 
   function isAlreadyInCollection(candidate) {
+    const discogsId = candidate.discogsId ? String(candidate.discogsId) : '';
     const mbid = candidate.mbid ? String(candidate.mbid) : '';
     const barcode = normalizeBarcode(candidate.barcode);
     const key = makeDuplicateKey(candidate);
 
     return state.cds.some((existing) => {
+      if (discogsId && existing.discogsId && String(existing.discogsId) === discogsId) return true;
       if (mbid && existing.mbid && existing.mbid === mbid) return true;
       if (barcode && barcode.length >= 8 && normalizeBarcode(existing.barcode) === barcode) {
         return true;
@@ -2946,45 +3086,125 @@ button {
   }
 
   // ------------------------------------------------------------------------
-  // MusicBrainz Public API (Strict 1 request/second FIFO Queue)
+  // Discogs Personal Token Management & UI Sync
+  // ------------------------------------------------------------------------
+  function updateTokenUI() {
+    const hasToken = Boolean(state.discogsToken && state.discogsToken.trim());
+    const banner = $('search-token-banner');
+    if (banner) banner.hidden = hasToken;
+
+    const statusEl = $('backup-token-status');
+    const openBtn = $('btn-backup-open-token');
+    const removeBtn = $('btn-backup-remove-token');
+    if (statusEl) {
+      if (hasToken) {
+        const masked = state.discogsToken.slice(0, 4) + '••••••••' + state.discogsToken.slice(-4);
+        statusEl.textContent = `Configurado (${masked})`;
+        statusEl.className = 'token-status-line is-ok';
+      } else {
+        statusEl.textContent = 'Por configurar — necessário para pesquisas';
+        statusEl.className = 'token-status-line is-missing';
+      }
+    }
+    if (openBtn) openBtn.textContent = hasToken ? 'Alterar token' : 'Inserir token';
+    if (removeBtn) removeBtn.hidden = !hasToken;
+  }
+
+  function openTokenModal(onSavedCallback) {
+    state.pendingAfterToken = typeof onSavedCallback === 'function' ? onSavedCallback : null;
+    const input = $('discogs-token-input');
+    input.value = state.discogsToken || '';
+    input.type = 'password';
+    const toggleBtn = $('btn-toggle-token-visibility');
+    if (toggleBtn) toggleBtn.setAttribute('aria-pressed', 'false');
+    openModal('discogs-token-modal');
+    setTimeout(() => input.focus(), 100);
+  }
+
+  function saveDiscogsToken(rawToken) {
+    const clean = String(rawToken || '').trim();
+    if (!clean) {
+      showToast('Cole um token válido do Discogs.', 'error');
+      return false;
+    }
+    state.discogsToken = clean;
+    savePref(DISCOGS_TOKEN_KEY, clean);
+    updateTokenUI();
+    closeModal('discogs-token-modal');
+    showToast('Token Discogs guardado neste dispositivo.', 'success');
+
+    const cb = state.pendingAfterToken;
+    state.pendingAfterToken = null;
+    if (cb) cb();
+    return true;
+  }
+
+  function removeDiscogsToken() {
+    state.discogsToken = '';
+    try {
+      localStorage.removeItem(DISCOGS_TOKEN_KEY);
+    } catch {
+      // Ignore errors
+    }
+    updateTokenUI();
+    showToast('Token Discogs removido.', '');
+  }
+
+  // ------------------------------------------------------------------------
+  // Discogs API Client (Personal Access Token + 1 req/sec FIFO Queue)
   // ------------------------------------------------------------------------
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  function enqueueMusicBrainzRequest(url, onWaiting) {
-    const job = mbQueue.chain.then(async () => {
+  function enqueueDiscogsRequest(url, onWaiting) {
+    const job = discogsQueue.chain.then(async () => {
+      const token = (state.discogsToken || '').trim();
+      if (!token) {
+        const err = new Error('Token Discogs em falta.');
+        err.code = 'MISSING_TOKEN';
+        throw err;
+      }
+
       const now = Date.now();
-      const waitMs = mbQueue.lastRequestAt + MB_MIN_INTERVAL_MS - now;
+      const waitMs = discogsQueue.lastRequestAt + DISCOGS_MIN_INTERVAL_MS - now;
       if (waitMs > 0) {
         if (typeof onWaiting === 'function') onWaiting(waitMs);
         await sleep(waitMs);
       }
 
-      mbQueue.lastRequestAt = Date.now();
+      const sep = url.includes('?') ? '&' : '?';
+      const authedUrl = `${url}${sep}token=${encodeURIComponent(token)}`;
+      discogsQueue.lastRequestAt = Date.now();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 14000);
 
       try {
-        let res = await fetch(url, {
+        let res = await fetch(authedUrl, {
           method: 'GET',
           headers: { Accept: 'application/json' },
           signal: controller.signal
         });
 
-        // Respect rate-limit responses (429 / 503) with a single polite retry
-        if (res.status === 429 || res.status === 503) {
-          await sleep(1600);
-          mbQueue.lastRequestAt = Date.now();
-          res = await fetch(url, {
+        // Respect rate-limit responses (429) with a single polite retry
+        if (res.status === 429) {
+          await sleep(1800);
+          discogsQueue.lastRequestAt = Date.now();
+          res = await fetch(authedUrl, {
             method: 'GET',
             headers: { Accept: 'application/json' },
             signal: controller.signal
           });
         }
 
+        if (res.status === 401 || res.status === 403) {
+          const err = new Error('Token Discogs inválido ou expirado. Atualize o token nas definições.');
+          err.code = 'INVALID_TOKEN';
+          throw err;
+        }
+
         if (!res.ok) {
-          throw new Error(`MusicBrainz devolveu erro HTTP ${res.status}.`);
+          throw new Error(`Discogs devolveu erro HTTP ${res.status}.`);
         }
 
         return await res.json();
@@ -2993,111 +3213,118 @@ button {
       }
     });
 
-    mbQueue.chain = job.catch(() => {});
+    discogsQueue.chain = job.catch(() => {});
     return job;
   }
 
-  function mapRelease(rel) {
-    const artistCredit = Array.isArray(rel['artist-credit'])
-      ? rel['artist-credit']
-          .map((item) => (item.name || (item.artist && item.artist.name) || '') + (item.joinphrase || ''))
-          .join('')
-          .trim()
-      : '';
+  function cleanDiscogsArtist(name) {
+    return String(name || '').replace(/\s+\(\d+\)$/, '').trim();
+  }
 
-    const labelInfo = Array.isArray(rel['label-info']) ? rel['label-info'] : [];
-    const firstLabel = labelInfo.find((li) => li && li.label && li.label.name);
-    const labelName = firstLabel ? firstLabel.label.name : '';
+  function mapDiscogsResult(rel, fallbackBarcode) {
+    const rawTitle = String(rel.title || 'Sem título');
+    const sepIdx = rawTitle.indexOf(' - ');
+    const artist = sepIdx > 0 ? cleanDiscogsArtist(rawTitle.slice(0, sepIdx)) : 'Artista desconhecido';
+    const title = sepIdx > 0 ? rawTitle.slice(sepIdx + 3).trim() : rawTitle;
 
-    const dateStr = rel.date || (rel['release-group'] && rel['release-group']['first-release-date']) || '';
-    const yearMatch = /^(\d{4})/.exec(dateStr);
+    const labels = Array.isArray(rel.label) ? rel.label.filter(Boolean) : [];
+    const formats = Array.isArray(rel.format) ? rel.format.filter(Boolean) : [];
+    const barcodes = Array.isArray(rel.barcode) ? rel.barcode.map(normalizeBarcode).filter(Boolean) : [];
 
-    const media = Array.isArray(rel.media) ? rel.media : [];
-    const format = media.map((m) => m.format).filter(Boolean).join(' + ') || 'CD';
-    const trackCount = media.reduce((sum, m) => sum + (Number(m['track-count']) || 0), 0);
+    const coverUrl = rel.cover_image && !/spacer\.gif$/i.test(rel.cover_image) ? rel.cover_image : '';
+    const thumbUrl = rel.thumb && !/spacer\.gif$/i.test(rel.thumb) ? rel.thumb : '';
 
     return {
-      mbid: rel.id || '',
-      releaseGroupId: (rel['release-group'] && rel['release-group'].id) || '',
-      title: rel.title || 'Sem título',
-      artist: artistCredit || 'Artista desconhecido',
-      year: yearMatch ? yearMatch[1] : '',
-      label: labelName,
+      discogsId: rel.id ? String(rel.id) : '',
+      mbid: '',
+      releaseGroupId: rel.master_id ? String(rel.master_id) : '',
+      title: title || 'Sem título',
+      artist: artist || 'Artista desconhecido',
+      year: rel.year ? String(rel.year).replace(/[^0-9]/g, '').slice(0, 4) : '',
+      label: labels[0] || '',
       country: rel.country || '',
-      barcode: rel.barcode || '',
-      format,
-      trackCount
+      catno: rel.catno && rel.catno !== 'none' ? String(rel.catno) : '',
+      barcode: fallbackBarcode || barcodes[0] || '',
+      format: formats.slice(0, 2).join(', ') || 'CD',
+      trackCount: 0,
+      coverImageUrl: coverUrl || thumbUrl,
+      thumbUrl: thumbUrl || coverUrl
     };
   }
 
-  async function searchMusicBrainzByBarcode(rawCode, onWaiting) {
+  async function searchDiscogsByBarcode(rawCode, onWaiting) {
     const code = normalizeBarcode(rawCode);
     if (!code || code.length < 8) {
       throw new Error('Introduza um código EAN/UPC válido (mínimo 8 dígitos).');
     }
 
-    const url = `${MB_BASE}/release/?query=barcode:${encodeURIComponent(code)}&fmt=json&limit=10`;
-    const data = await enqueueMusicBrainzRequest(url, onWaiting);
-    let releases = Array.isArray(data.releases) ? data.releases : [];
+    const url = `${DISCOGS_BASE}/database/search?barcode=${encodeURIComponent(code)}&type=release&per_page=10`;
+    const data = await enqueueDiscogsRequest(url, onWaiting);
+    let results = Array.isArray(data.results) ? data.results : [];
 
     // Fallback: EAN-13 leading zero -> UPC-12
-    if (releases.length === 0 && code.length === 13 && code.startsWith('0')) {
+    if (results.length === 0 && code.length === 13 && code.startsWith('0')) {
       const upc = code.slice(1);
-      const upcUrl = `${MB_BASE}/release/?query=barcode:${encodeURIComponent(upc)}&fmt=json&limit=10`;
-      const upcData = await enqueueMusicBrainzRequest(upcUrl, onWaiting);
-      releases = Array.isArray(upcData.releases) ? upcData.releases : [];
+      const upcUrl = `${DISCOGS_BASE}/database/search?barcode=${encodeURIComponent(upc)}&type=release&per_page=10`;
+      const upcData = await enqueueDiscogsRequest(upcUrl, onWaiting);
+      results = Array.isArray(upcData.results) ? upcData.results : [];
     }
 
     // Fallback: UPC-12 -> EAN-13 with leading zero
-    if (releases.length === 0 && code.length === 12) {
+    if (results.length === 0 && code.length === 12) {
       const ean = '0' + code;
-      const eanUrl = `${MB_BASE}/release/?query=barcode:${encodeURIComponent(ean)}&fmt=json&limit=10`;
-      const eanData = await enqueueMusicBrainzRequest(eanUrl, onWaiting);
-      releases = Array.isArray(eanData.releases) ? eanData.releases : [];
+      const eanUrl = `${DISCOGS_BASE}/database/search?barcode=${encodeURIComponent(ean)}&type=release&per_page=10`;
+      const eanData = await enqueueDiscogsRequest(eanUrl, onWaiting);
+      results = Array.isArray(eanData.results) ? eanData.results : [];
     }
 
-    return releases.map((r) => {
-      const mapped = mapRelease(r);
-      if (!mapped.barcode) mapped.barcode = code;
-      return mapped;
-    });
+    return results.map((r) => mapDiscogsResult(r, code));
   }
 
-  async function searchMusicBrainzByText(artist, album, onWaiting) {
+  async function searchDiscogsByText(artist, album, onWaiting) {
     const cleanArtist = artist.trim();
     const cleanAlbum = album.trim();
-    const parts = [];
+    const params = new URLSearchParams();
+    params.set('type', 'release');
+    params.set('per_page', '18');
 
-    if (cleanArtist) parts.push(`artist:(${escapeLucene(cleanArtist)})`);
-    if (cleanAlbum) parts.push(`release:(${escapeLucene(cleanAlbum)})`);
-
-    if (parts.length === 0) {
+    if (cleanArtist && cleanAlbum) {
+      params.set('artist', cleanArtist);
+      params.set('release_title', cleanAlbum);
+    } else if (cleanArtist) {
+      params.set('artist', cleanArtist);
+    } else if (cleanAlbum) {
+      params.set('release_title', cleanAlbum);
+    } else {
       throw new Error('Escreva pelo menos o nome do artista ou do álbum.');
     }
 
-    const query = parts.join(' AND ');
-    const url = `${MB_BASE}/release/?query=${encodeURIComponent(query)}&fmt=json&limit=18`;
-    const data = await enqueueMusicBrainzRequest(url, onWaiting);
-    const releases = Array.isArray(data.releases) ? data.releases : [];
-    return releases.map(mapRelease);
+    const url = `${DISCOGS_BASE}/database/search?${params.toString()}`;
+    const data = await enqueueDiscogsRequest(url, onWaiting);
+    let results = Array.isArray(data.results) ? data.results : [];
+
+    // Fallback: looser combined q search if exact fields return 0 results
+    if (results.length === 0) {
+      const fallbackParams = new URLSearchParams({
+        q: [cleanArtist, cleanAlbum].filter(Boolean).join(' '),
+        type: 'release',
+        per_page: '18'
+      });
+      const fallbackData = await enqueueDiscogsRequest(`${DISCOGS_BASE}/database/search?${fallbackParams.toString()}`, onWaiting);
+      results = Array.isArray(fallbackData.results) ? fallbackData.results : [];
+    }
+
+    return results.map((r) => mapDiscogsResult(r, ''));
   }
 
-  // Cover Art Archive fetcher returning offline Blob (resizing to crisp JPEG)
-  async function fetchCoverArtBlob(mbid, releaseGroupId) {
-    const candidates = [];
-    if (mbid) {
-      candidates.push(`${CAA_BASE}/release/${encodeURIComponent(mbid)}/front-250`);
-      candidates.push(`${CAA_BASE}/release/${encodeURIComponent(mbid)}/front-500`);
-    }
-    if (releaseGroupId) {
-      candidates.push(`${CAA_BASE}/release-group/${encodeURIComponent(releaseGroupId)}/front-250`);
-    }
-
+  // Discogs cover image fetcher returning offline Blob (resized to crisp JPEG)
+  async function fetchDiscogsCoverBlob(coverUrl, thumbUrl) {
+    const candidates = [coverUrl, thumbUrl].filter(Boolean);
     for (const url of candidates) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 9000);
       try {
-        const res = await fetch(url, { signal: controller.signal });
+        const res = await fetch(url, { signal: controller.signal, mode: 'cors' });
         if (res.ok) {
           const blob = await res.blob();
           if (blob && blob.size > 0 && blob.type.startsWith('image/')) {
@@ -3106,7 +3333,7 @@ button {
           }
         }
       } catch {
-        // Continue to next fallback URL
+        // Continue to next candidate
       } finally {
         clearTimeout(timer);
       }
@@ -3115,9 +3342,9 @@ button {
   }
 
   // ------------------------------------------------------------------------
-  // Adding a Release from MusicBrainz (with Offline Cover Blob)
+  // Adding a Release from Discogs (with Offline Cover Blob)
   // ------------------------------------------------------------------------
-  async function saveMusicBrainzRelease(release, triggerBtn) {
+  async function saveDiscogsRelease(release, triggerBtn) {
     if (isAlreadyInCollection(release)) {
       showToast('Este CD já está na sua coleção.', '');
       return false;
@@ -3130,22 +3357,25 @@ button {
     }
 
     let coverBlob = null;
-    if (navigator.onLine) {
-      coverBlob = await fetchCoverArtBlob(release.mbid, release.releaseGroupId);
+    if (navigator.onLine && (release.coverImageUrl || release.thumbUrl)) {
+      coverBlob = await fetchDiscogsCoverBlob(release.coverImageUrl, release.thumbUrl);
     }
 
     const record = {
       id: generateId(),
-      mbid: release.mbid || '',
+      discogsId: release.discogsId || '',
+      mbid: '',
       releaseGroupId: release.releaseGroupId || '',
       title: release.title || 'Sem título',
       artist: release.artist || 'Artista desconhecido',
       year: release.year || '',
       label: release.label || '',
       country: release.country || '',
+      catno: release.catno || '',
       barcode: normalizeBarcode(release.barcode),
       format: release.format || 'CD',
       trackCount: Number(release.trackCount) || 0,
+      coverImageUrl: release.coverImageUrl || release.thumbUrl || '',
       location: '',
       notes: '',
       coverBlob,
@@ -3161,7 +3391,7 @@ button {
       showToast(
         coverBlob
           ? `«${record.title}» guardado com capa offline.`
-          : `«${record.title}» guardado (sem capa disponível no Cover Art Archive).`,
+          : `«${record.title}» guardado (sem capa offline — pode enviar foto nos detalhes).`,
         'success'
       );
 
@@ -3366,7 +3596,7 @@ button {
   }
 
   // ------------------------------------------------------------------------
-  // Rendering: MusicBrainz Search / Barcode Results
+  // Rendering: Discogs Search / Barcode Results
   // ------------------------------------------------------------------------
   function renderReleaseResults(container, releases) {
     container.textContent = '';
@@ -3374,7 +3604,7 @@ button {
       const empty = document.createElement('p');
       empty.className = 'panel-desc';
       empty.style.margin = '8px 0 0';
-      empty.textContent = 'Nenhum lançamento encontrado no MusicBrainz. Tente outros termos ou adicione manualmente.';
+      empty.textContent = 'Nenhum lançamento encontrado no Discogs. Tente outros termos ou adicione manualmente.';
       container.appendChild(empty);
       return;
     }
@@ -3388,9 +3618,10 @@ button {
       coverBox.className = 'result-cover';
       coverBox.appendChild(createSvgIcon('disc'));
 
-      if (rel.mbid && navigator.onLine) {
+      const previewSrc = rel.thumbUrl || rel.coverImageUrl;
+      if (previewSrc && navigator.onLine) {
         const img = document.createElement('img');
-        img.src = `${CAA_BASE}/release/${encodeURIComponent(rel.mbid)}/front-250`;
+        img.src = previewSrc;
         img.alt = `Capa de ${rel.title}`;
         img.loading = 'lazy';
         img.referrerPolicy = 'no-referrer';
@@ -3422,7 +3653,7 @@ button {
         rel.label,
         rel.country,
         rel.format,
-        rel.trackCount > 0 ? `${rel.trackCount} faixas` : ''
+        rel.catno
       ].filter(Boolean);
 
       const meta = document.createElement('p');
@@ -3445,7 +3676,7 @@ button {
         addBtn.type = 'button';
         addBtn.className = 'btn-primary btn-sm';
         addBtn.textContent = 'Adicionar';
-        addBtn.addEventListener('click', () => saveMusicBrainzRelease(rel, addBtn));
+        addBtn.addEventListener('click', () => saveDiscogsRelease(rel, addBtn));
         actionRow.appendChild(addBtn);
       }
 
@@ -3538,7 +3769,7 @@ button {
       state.lastScannedAt = now;
       triggerScanFeedback();
       $('barcode-input').value = code;
-      setNotice(msgEl, `Código lido: ${code}. A consultar MusicBrainz…`, 'success');
+      setNotice(msgEl, `Código lido: ${code}. A consultar Discogs…`, 'success');
       lookupBarcode(code);
     };
 
@@ -3658,19 +3889,26 @@ button {
     if (!navigator.onLine) {
       setNotice(
         scannerMsg,
-        'Está offline. Ligue-se à internet para consultar o MusicBrainz ou registe o CD manualmente.',
+        'Está offline. Ligue-se à internet para consultar o Discogs ou registe o CD manualmente.',
         'error'
       );
+      return;
+    }
+
+    if (!state.discogsToken) {
+      setNotice(scannerMsg, 'Insira o seu token do Discogs para pesquisar este código de barras.', '');
+      openTokenModal(() => lookupBarcode(code));
       return;
     }
 
     panel.hidden = false;
     titleEl.textContent = `Código ${code}`;
     statusEl.hidden = false;
+    statusEl.querySelector('span:last-child').textContent = 'A consultar Discogs…';
     listEl.textContent = '';
 
     try {
-      const results = await searchMusicBrainzByBarcode(code, () => {
+      const results = await searchDiscogsByBarcode(code, () => {
         statusEl.querySelector('span:last-child').textContent = 'A respeitar limite de 1 pedido/segundo…';
       });
       statusEl.hidden = true;
@@ -3678,16 +3916,19 @@ button {
       if (results.length > 0) {
         setNotice(scannerMsg, `${results.length} ${results.length === 1 ? 'edição encontrada' : 'edições encontradas'} para ${code}.`, 'success');
       } else {
-        setNotice(scannerMsg, `Nenhum álbum encontrado para o código ${code}. Experimente a pesquisa manual por artista.`, '');
+        setNotice(scannerMsg, `Nenhum álbum encontrado no Discogs para o código ${code}. Experimente a pesquisa por artista.`, '');
       }
     } catch (err) {
       statusEl.hidden = true;
-      setNotice(scannerMsg, err.message || 'Erro ao consultar o MusicBrainz.', 'error');
+      setNotice(scannerMsg, err.message || 'Erro ao consultar o Discogs.', 'error');
+      if (err && (err.code === 'MISSING_TOKEN' || err.code === 'INVALID_TOKEN')) {
+        openTokenModal(() => lookupBarcode(code));
+      }
     }
   }
 
   // ------------------------------------------------------------------------
-  // MusicBrainz Text Search View
+  // Discogs Text Search View
   // ------------------------------------------------------------------------
   async function handleTextSearch(event) {
     if (event) event.preventDefault();
@@ -3707,24 +3948,32 @@ button {
     }
 
     if (!navigator.onLine) {
-      setNotice(errEl, 'Está offline. Não é possível consultar o MusicBrainz sem ligação à internet.', 'error');
+      setNotice(errEl, 'Está offline. Não é possível consultar o Discogs sem ligação à internet.', 'error');
+      return;
+    }
+
+    if (!state.discogsToken) {
+      openTokenModal(() => handleTextSearch());
       return;
     }
 
     statusEl.hidden = false;
-    statusText.textContent = 'A consultar MusicBrainz…';
+    statusText.textContent = 'A consultar Discogs…';
     searchBtn.disabled = true;
     listEl.textContent = '';
 
     try {
-      const results = await searchMusicBrainzByText(artist, album, () => {
+      const results = await searchDiscogsByText(artist, album, () => {
         statusText.textContent = 'Em fila — a respeitar limite de 1 pedido/segundo…';
       });
       statusEl.hidden = true;
       renderReleaseResults(listEl, results);
     } catch (err) {
       statusEl.hidden = true;
-      setNotice(errEl, err.message || 'Erro ao pesquisar no MusicBrainz.', 'error');
+      setNotice(errEl, err.message || 'Erro ao pesquisar no Discogs.', 'error');
+      if (err && (err.code === 'MISSING_TOKEN' || err.code === 'INVALID_TOKEN')) {
+        openTokenModal(() => handleTextSearch());
+      }
     } finally {
       searchBtn.disabled = false;
     }
@@ -3786,6 +4035,7 @@ button {
       for (const cd of state.cds) {
         const entry = {
           id: cd.id,
+          discogsId: cd.discogsId || '',
           mbid: cd.mbid || '',
           releaseGroupId: cd.releaseGroupId || '',
           title: cd.title || '',
@@ -3793,9 +4043,11 @@ button {
           year: cd.year || '',
           label: cd.label || '',
           country: cd.country || '',
+          catno: cd.catno || '',
           barcode: cd.barcode || '',
           format: cd.format || 'CD',
           trackCount: Number(cd.trackCount) || 0,
+          coverImageUrl: cd.coverImageUrl || '',
           location: cd.location || '',
           notes: cd.notes || '',
           addedAt: cd.addedAt || new Date().toISOString()
@@ -3864,6 +4116,7 @@ button {
 
         validItems.push({
           id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateId(),
+          discogsId: raw.discogsId ? String(raw.discogsId).trim() : '',
           mbid: typeof raw.mbid === 'string' ? raw.mbid.trim() : '',
           releaseGroupId: typeof raw.releaseGroupId === 'string' ? raw.releaseGroupId.trim() : '',
           title: title || 'Sem título',
@@ -3871,9 +4124,11 @@ button {
           year: String(raw.year || '').replace(/[^0-9]/g, '').slice(0, 4),
           label: String(raw.label || '').trim(),
           country: String(raw.country || '').trim(),
+          catno: String(raw.catno || '').trim(),
           barcode: normalizeBarcode(raw.barcode),
           format: String(raw.format || 'CD').trim(),
           trackCount: Number(raw.trackCount) || 0,
+          coverImageUrl: typeof raw.coverImageUrl === 'string' ? raw.coverImageUrl.trim() : '',
           location: String(raw.location || '').trim(),
           notes: String(raw.notes || '').trim(),
           coverBlob,
@@ -3992,9 +4247,9 @@ button {
     const rows = [
       ['Ano', cd.year || '—'],
       ['Editora', cd.label || '—'],
+      ['Catálogo', cd.catno || '—'],
       ['Código de barras', cd.barcode || '—'],
       ['País / Formato', [cd.country, cd.format].filter(Boolean).join(' · ') || '—'],
-      ['Faixas', cd.trackCount > 0 ? String(cd.trackCount) : '—'],
       ['Prateleira / Local', cd.location || '—'],
       ['Capa offline', cd.coverBlob instanceof Blob ? 'Guardada no dispositivo' : 'Não guardada'],
       ['Adicionado em', formatDatePT(cd.addedAt)]
@@ -4022,8 +4277,8 @@ button {
       notesWrap.hidden = true;
     }
 
-    // Show "Procurar capa" only when we have a MusicBrainz ID
-    $('btn-detail-fetch-cover').hidden = !cd.mbid;
+    // Show "Procurar capa" only when we have a saved Discogs cover URL
+    $('btn-detail-fetch-cover').hidden = !cd.coverImageUrl;
     $('btn-detail-delete-ask').hidden = false;
     $('detail-delete-confirm').hidden = true;
 
@@ -4328,8 +4583,22 @@ button {
       setNotice($('scanner-message'), '', '');
     });
 
-    // MusicBrainz text search
+    // Discogs text search & token prompt controls
     $('mb-search-form').addEventListener('submit', handleTextSearch);
+    $('btn-search-open-token').addEventListener('click', () => openTokenModal(null));
+    $('btn-backup-open-token').addEventListener('click', () => openTokenModal(null));
+    $('btn-backup-remove-token').addEventListener('click', removeDiscogsToken);
+    $('discogs-token-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      saveDiscogsToken($('discogs-token-input').value);
+    });
+    $('btn-toggle-token-visibility').addEventListener('click', () => {
+      const input = $('discogs-token-input');
+      const btn = $('btn-toggle-token-visibility');
+      const showing = input.type === 'text';
+      input.type = showing ? 'password' : 'text';
+      btn.setAttribute('aria-pressed', String(!showing));
+    });
     for (const chip of document.querySelectorAll('.quick-btn')) {
       chip.addEventListener('click', () => {
         $('mb-artist-input').value = chip.dataset.artist || '';
@@ -4394,7 +4663,7 @@ button {
     });
     $('btn-detail-fetch-cover').addEventListener('click', async () => {
       const cd = state.cds.find((c) => c.id === state.activeDetailId);
-      if (!cd || !cd.mbid) return;
+      if (!cd || !cd.coverImageUrl) return;
       if (!navigator.onLine) {
         showToast('Está offline. Ligue-se à internet para transferir a capa.', 'error');
         return;
@@ -4403,9 +4672,9 @@ button {
       btn.disabled = true;
       btn.textContent = 'A procurar…';
       try {
-        const blob = await fetchCoverArtBlob(cd.mbid, cd.releaseGroupId);
+        const blob = await fetchDiscogsCoverBlob(cd.coverImageUrl, '');
         if (!blob) {
-          showToast('Não foi encontrada capa no Cover Art Archive.', '');
+          showToast('Não foi possível transferir a capa do Discogs (pode enviar uma foto).', '');
         } else {
           cd.coverBlob = blob;
           await dbPut(cd);
@@ -4522,6 +4791,7 @@ button {
 
     detectPWAEnvironment();
     updateOnlineBanner();
+    updateTokenUI();
     bindEvents();
     registerServiceWorker();
 
