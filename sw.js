@@ -1,19 +1,18 @@
 'use strict';
 
-const CACHE_VERSION = 'discoteca-shell-v1';
-const RUNTIME_CACHE = 'discoteca-runtime-v1';
+const CACHE_VERSION = 'discoteca-shell-v3';
+const RUNTIME_CACHE = 'discoteca-runtime-v3';
 
 const APP_SHELL = [
-  '/',
-  '/index.html',
-  '/styles.css',
-  '/app.js',
-  '/manifest.json',
-  '/icon.svg',
-  '/apple-touch-icon.png',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/pwa-maskable-512x512.png'
+  './',
+  './index.html',
+  './manifest.json',
+  './icon.svg',
+  './favicon.ico',
+  './apple-touch-icon.png',
+  './pwa-192x192.png',
+  './pwa-512x512.png',
+  './pwa-maskable-512x512.png'
 ];
 
 self.addEventListener('install', (event) => {
@@ -85,7 +84,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Only handle http/https requests
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
   // Never cache MusicBrainz / Cover Art Archive in SW (covers are persisted as Blobs in IndexedDB)
@@ -98,13 +96,13 @@ self.addEventListener('fetch', (event) => {
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_VERSION).then((cache) => cache.put('/index.html', copy));
+            caches.open(CACHE_VERSION).then((cache) => cache.put('./index.html', copy));
           }
           return response;
         })
         .catch(async () => {
-          const cached = await caches.match('/index.html');
-          return cached || caches.match('/');
+          const cached = await caches.match('./index.html');
+          return cached || caches.match('./');
         })
     );
     return;

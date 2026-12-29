@@ -1,13 +1,14 @@
 'use strict';
 
-const CACHE_VERSION = 'discoteca-gh-v1';
-const RUNTIME_CACHE = 'discoteca-runtime-v1';
+const CACHE_VERSION = 'discoteca-shell-v3';
+const RUNTIME_CACHE = 'discoteca-runtime-v3';
 
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
   './icon.svg',
+  './favicon.ico',
   './apple-touch-icon.png',
   './pwa-192x192.png',
   './pwa-512x512.png',
@@ -107,7 +108,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for html5-qrcode CDN and Google Fonts
+  // Cache-first for third-party static libraries (html5-qrcode CDN) & Google Fonts
   if (isCacheableThirdPartyAsset(url)) {
     event.respondWith(
       caches.open(RUNTIME_CACHE).then(async (cache) => {
@@ -127,7 +128,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin static assets: stale-while-revalidate
+  // Same-origin static assets: stale-while-revalidate for crisp updates & instant offline load
   if (url.origin === self.location.origin) {
     event.respondWith(
       caches.open(CACHE_VERSION).then(async (cache) => {
