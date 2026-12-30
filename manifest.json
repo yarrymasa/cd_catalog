@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Discoteca — Catálogo de CDs",
   "short_name": "Discoteca",
-  "description": "Cataloga a tua coleção pessoal de CDs offline com leitor de código de barras EAN/UPC, pesquisa Discogs e capas guardadas localmente.",
+  "description": "Cataloga a tua coleção pessoal de CDs offline com leitor de código de barras EAN/UPC, pesquisa MusicBrainz e Discogs e capas guardadas localmente.",
   "lang": "pt",
   "start_url": "./",
   "scope": "./",

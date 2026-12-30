@@ -1,7 +1,7 @@
 'use strict';
 
-const CACHE_VERSION = 'discoteca-shell-v4';
-const RUNTIME_CACHE = 'discoteca-runtime-v4';
+const CACHE_VERSION = 'discoteca-shell-v5';
+const RUNTIME_CACHE = 'discoteca-runtime-v5';
 
 const APP_SHELL = [
   './',
