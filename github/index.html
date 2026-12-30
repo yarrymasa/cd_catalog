@@ -1519,6 +1519,42 @@ button {
   }
 }
 
+.cover-sync-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.875rem;
+  color: var(--ink-muted);
+}
+
+.cover-sync-bar .btn-link {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  min-height: 36px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.cover-sync-bar .btn-link:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.cover-sync-bar .btn-link:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .toast-container {
   position: fixed;
   left: 16px;
@@ -1997,6 +2033,12 @@ button {
 
         <p class="filter-summary" id="filter-summary" hidden></p>
 
+        <!-- Unobtrusive Offline Cover Sync Bar (only shown when online & covers missing) -->
+        <div class="cover-sync-bar" id="cover-sync-bar" hidden role="status" aria-live="polite">
+          <span id="cover-sync-text">Capas por guardar offline</span>
+          <button type="button" class="btn-link" id="btn-collection-sync-covers">Guardar offline</button>
+        </div>
+
         <!-- Empty State (no CDs yet) -->
         <div class="empty-state" id="collection-empty">
           <div class="empty-disc-art" aria-hidden="true">
@@ -2268,6 +2310,9 @@ button {
               </div>
             </dl>
             <div class="panel-footer-actions">
+              <button type="button" class="btn-secondary" id="btn-sync-covers" hidden>
+                Guardar capas em falta offline
+              </button>
               <button type="button" class="btn-secondary" id="btn-request-persist" hidden>
                 Pedir armazenamento persistente
               </button>
@@ -2632,6 +2677,7 @@ button {
   const MB_MIN_INTERVAL_MS = 1100; // Strict >= 1 request per second
   const DISCOGS_BASE = 'https://api.discogs.com';
   const DISCOGS_MIN_INTERVAL_MS = 1100; // Strict >= 1 request per second
+  const ITUNES_BASE = 'https://itunes.apple.com';
   const MAX_COVER_PX = 520;
   const THEME_KEY = 'discoteca-theme';
   const LAYOUT_KEY = 'discoteca-layout';
@@ -2649,6 +2695,7 @@ button {
     sortBy: 'addedDesc',
     activeDetailId: null,
     pendingImportItems: null,
+    isSyncingCovers: false,
     // Scanner state
     qrScanner: null,
     scannerActive: false,
@@ -2875,10 +2922,27 @@ button {
   }
 
   // ------------------------------------------------------------------------
-  // Object URL Registry (for IndexedDB Cover Blobs)
+  // Offline Cover Registry (Data URL primary + legacy IndexedDB Blob support)
   // ------------------------------------------------------------------------
+  function hasOfflineCover(cd) {
+    if (!cd) return false;
+    if (typeof cd.coverDataUrl === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(cd.coverDataUrl)) {
+      return true;
+    }
+    return cd.coverBlob instanceof Blob && cd.coverBlob.size > 0;
+  }
+
+  function isUuid(value) {
+    return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.trim());
+  }
+
   function getCoverUrl(cd) {
-    if (!cd || !(cd.coverBlob instanceof Blob)) return null;
+    if (!cd) return null;
+    // Prefer inline base64 Data URL: immune to iOS Safari IndexedDB Blob & revocation issues
+    if (typeof cd.coverDataUrl === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(cd.coverDataUrl)) {
+      return cd.coverDataUrl;
+    }
+    if (!(cd.coverBlob instanceof Blob) || cd.coverBlob.size === 0) return null;
     if (state.objectUrls.has(cd.id)) {
       const cached = state.objectUrls.get(cd.id);
       if (cached.blob === cd.coverBlob) return cached.url;
@@ -3024,24 +3088,25 @@ button {
   // ------------------------------------------------------------------------
   // Image Blob Utilities (Compression & Base64 Conversion)
   // ------------------------------------------------------------------------
-  async function compressBlobToJpeg(blob, maxSize = MAX_COVER_PX, quality = 0.84) {
-    if (!(blob instanceof Blob) || !blob.type.startsWith('image/')) return null;
+  async function compressBlobToJpeg(blob, maxSize = MAX_COVER_PX, quality = 0.82) {
+    if (!(blob instanceof Blob) || blob.size === 0) return null;
+    if (blob.type && !blob.type.startsWith('image/') && blob.type !== 'application/octet-stream') {
+      return null;
+    }
 
-    // Try bitmap resize for fast low-memory compression
+    const imgUrl = URL.createObjectURL(blob);
     try {
-      const imgUrl = URL.createObjectURL(blob);
       const img = await new Promise((resolve, reject) => {
         const el = new Image();
         el.onload = () => resolve(el);
         el.onerror = () => reject(new Error('Falha ao decodificar imagem'));
         el.src = imgUrl;
       });
-      URL.revokeObjectURL(imgUrl);
 
       let { naturalWidth: w, naturalHeight: h } = img;
       if (!w || !h) return blob;
 
-      if (w <= maxSize && h <= maxSize && blob.size < 90 * 1024) {
+      if (w <= maxSize && h <= maxSize && blob.type === 'image/jpeg' && blob.size < 90 * 1024) {
         return blob;
       }
 
@@ -3062,7 +3127,20 @@ button {
       });
       return compressed || blob;
     } catch {
-      return blob;
+      return blob.type && blob.type.startsWith('image/') ? blob : null;
+    } finally {
+      URL.revokeObjectURL(imgUrl);
+    }
+  }
+
+  async function blobToCompressedDataUrl(blob) {
+    const compressed = await compressBlobToJpeg(blob);
+    if (!compressed) return null;
+    try {
+      const dataUrl = await blobToDataUrl(compressed);
+      return typeof dataUrl === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(dataUrl) ? dataUrl : null;
+    } catch {
+      return null;
     }
   }
 
@@ -3285,53 +3363,234 @@ button {
     return releases.map((r) => mapMusicBrainzRelease(r, ''));
   }
 
-  async function fetchCoverArtArchiveBlob(mbid, releaseGroupId) {
-    const candidates = [];
-    if (mbid) {
-      candidates.push(`${CAA_BASE}/release/${encodeURIComponent(mbid)}/front-250`);
-      candidates.push(`${CAA_BASE}/release/${encodeURIComponent(mbid)}/front-500`);
+  async function fetchImageAsDataUrl(url, timeoutMs = 9000) {
+    if (!url) return null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: controller.signal, mode: 'cors' });
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      if (!blob || blob.size === 0) return null;
+      return await blobToCompressedDataUrl(blob);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
     }
-    if (releaseGroupId) {
+  }
+
+  async function fetchCoverArtArchiveDataUrl(mbid, releaseGroupId) {
+    const candidates = [];
+    if (isUuid(mbid)) {
+      candidates.push(`${CAA_BASE}/release/${encodeURIComponent(mbid)}/front-500`);
+      candidates.push(`${CAA_BASE}/release/${encodeURIComponent(mbid)}/front-250`);
+    }
+    if (isUuid(releaseGroupId)) {
+      candidates.push(`${CAA_BASE}/release-group/${encodeURIComponent(releaseGroupId)}/front-500`);
       candidates.push(`${CAA_BASE}/release-group/${encodeURIComponent(releaseGroupId)}/front-250`);
     }
 
     for (const url of candidates) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
-      try {
-        const res = await fetch(url, { signal: controller.signal });
-        if (res.ok) {
-          const blob = await res.blob();
-          if (blob && blob.size > 0 && blob.type.startsWith('image/')) {
-            clearTimeout(timer);
-            return await compressBlobToJpeg(blob);
-          }
-        }
-      } catch {
-        // Continue to next candidate
-      } finally {
-        clearTimeout(timer);
-      }
+      const dataUrl = await fetchImageAsDataUrl(url, 8500);
+      if (dataUrl) return { dataUrl, sourceUrl: url };
     }
     return null;
   }
 
-  // Cross-API offline cover resolver: tries Cover Art Archive first (CORS-friendly),
-  // then resolves a Discogs match via MusicBrainz if needed, then tries Discogs image URL directly.
-  async function fetchBestCoverBlob(release) {
-    if (!navigator.onLine) return { blob: null, foundMbid: release.mbid || '', foundRgId: release.releaseGroupId || '' };
+  const MATCH_STOPWORDS = new Set([
+    'the', 'of', 'and', 'a', 'an', 'in', 'on', 'to', 'for', 'at', 'by', 'with',
+    'de', 'do', 'da', 'dos', 'das', 'os', 'as', 'o', 'e', 'em', 'no', 'na', 'um', 'uma'
+  ]);
 
-    let mbid = release.mbid || '';
-    let rgId = release.releaseGroupId || '';
+  function tokenizeMatchText(value) {
+    return normalizeText(value)
+      .replace(/&/g, ' ')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter((t) => t.length > 1 && !MATCH_STOPWORDS.has(t));
+  }
 
-    // 1. Direct Cover Art Archive lookup if we already have an MBID / release group
-    if (mbid || rgId) {
-      const caaBlob = await fetchCoverArtArchiveBlob(mbid, rgId);
-      if (caaBlob) return { blob: caaBlob, foundMbid: mbid, foundRgId: rgId };
+  function tokenOverlapScore(target, query) {
+    const normT = normalizeText(target).replace(/&/g, ' ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const normQ = normalizeText(query).replace(/&/g, ' ').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!normT || !normQ) return 0;
+    if (normT === normQ) return 1;
+    const qTokens = tokenizeMatchText(query);
+    const tTokens = new Set(tokenizeMatchText(target));
+    if (qTokens.length === 0 || tTokens.size === 0) return 0;
+    let hits = 0;
+    for (const tok of qTokens) {
+      if (tTokens.has(tok)) hits++;
+    }
+    return hits / qTokens.length;
+  }
+
+  function pickBestItunesAlbum(results, artist, title) {
+    if (!Array.isArray(results) || results.length === 0) return null;
+    const cleanQ = normalizeText(`${artist} ${title}`);
+    let best = null;
+    let bestScore = 0;
+
+    for (const item of results) {
+      if (!item || !item.artworkUrl100) continue;
+      const candArtist = item.artistName || '';
+      const candTitle = item.collectionName || '';
+      const normTitle = normalizeText(candTitle);
+
+      // Avoid mismatched tributes / karaoke / solo instrument covers unless requested
+      if (
+        (/\b(karaoke|tribute|solo violin|solo piano|lullaby|originally performed|reggae version)\b/.test(normTitle)) &&
+        !(/\b(karaoke|tribute|solo violin|solo piano|lullaby)\b/.test(cleanQ))
+      ) {
+        continue;
+      }
+
+      const artistScore = artist ? tokenOverlapScore(candArtist, artist) : 0.5;
+      const titleScore = title ? tokenOverlapScore(candTitle, title) : 0.5;
+
+      // Strict matching so we never attach an unrelated album cover
+      if (artist && artistScore < 0.75) continue;
+      if (title && titleScore < 0.75) continue;
+
+      let score = artistScore * 0.45 + titleScore * 0.55;
+      // Slight preference for full albums over singles/EPs unless query mentions them
+      if (/\s*-\s*(single|ep)$/i.test(candTitle) && !/\b(single|ep)\b/.test(cleanQ)) {
+        score -= 0.12;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = item;
+      }
     }
 
-    // 2. If item came from Discogs (no MBID), ask MusicBrainz quietly for a Cover Art Archive match
-    if (!mbid && (release.barcode || (release.artist && release.title))) {
+    return bestScore >= 0.75 ? best : null;
+  }
+
+  // CORS-friendly iTunes cover resolver (both JSON API and mzstatic.com return Access-Control-Allow-Origin: *)
+  async function fetchItunesCoverDataUrl(release) {
+    const code = normalizeBarcode(release.barcode);
+    const upcCandidates = [];
+    if (code.length >= 12) {
+      upcCandidates.push(code);
+      if (code.length === 13 && code.startsWith('0')) upcCandidates.push(code.slice(1));
+      if (code.length === 12) upcCandidates.push('0' + code);
+    }
+
+    // 1. Exact UPC/EAN lookup first (fast & unambiguous)
+    for (const upc of upcCandidates) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      try {
+        const res = await fetch(`${ITUNES_BASE}/lookup?upc=${encodeURIComponent(upc)}&entity=album`, {
+          signal: controller.signal
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const hit = Array.isArray(json.results)
+            ? json.results.find((r) => r && r.artworkUrl100)
+            : null;
+          if (hit) {
+            const artUrl = hit.artworkUrl100.replace(/\/\d+x\d+bb\./i, '/600x600bb.');
+            const dataUrl = await fetchImageAsDataUrl(artUrl, 8500);
+            if (dataUrl) return { dataUrl, sourceUrl: artUrl };
+          }
+        }
+      } catch {
+        // Continue to text search fallback
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // 2. Scored artist + album search (try PT storefront first for local editions, then global)
+    const artist = String(release.artist || '').trim();
+    const title = String(release.title || '').trim();
+    if (!artist && !title) return null;
+
+    const cleanTitle = title
+      .replace(/\s*[\(\[][^)\]]*(?:deluxe|remaster|edition|expanded|anniversary|bonus|cd)[^)\]]*[\)\]]/gi, '')
+      .trim();
+    const searchTitle = (cleanTitle || title).replace(/&/g, ' ').replace(/\s+/g, ' ').trim();
+    const term = [artist, searchTitle].filter(Boolean).join(' ');
+
+    const storefronts = ['PT', 'US'];
+    for (const country of storefronts) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      try {
+        const res = await fetch(
+          `${ITUNES_BASE}/search?term=${encodeURIComponent(term)}&entity=album&country=${country}&limit=12`,
+          { signal: controller.signal }
+        );
+        if (res.ok) {
+          const json = await res.json();
+          const match = pickBestItunesAlbum(json.results, artist, searchTitle);
+          if (match) {
+            const artUrl = match.artworkUrl100.replace(/\/\d+x\d+bb\./i, '/600x600bb.');
+            const dataUrl = await fetchImageAsDataUrl(artUrl, 8500);
+            if (dataUrl) return { dataUrl, sourceUrl: artUrl };
+          }
+        }
+      } catch {
+        // Ignore network/abort errors and try next storefront
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    return null;
+  }
+
+  // Multi-source offline cover resolver:
+  // 1) Cover Art Archive (when we have a real MusicBrainz UUID) — CORS-friendly
+  // 2) iTunes Lookup/Search (mzstatic.com) — fast, keyless, CORS-friendly
+  // 3) MusicBrainz -> Cover Art Archive cross-lookup (for Discogs records without MBID)
+  // 4) Direct Discogs cover fetch (last resort; i.discogs.com often blocks CORS)
+  async function fetchBestCoverBlob(release, options = {}) {
+    const skipMbSearch = Boolean(options.skipMbSearch);
+    const empty = {
+      dataUrl: null,
+      blob: null,
+      resolvedCoverUrl: release.coverImageUrl || release.thumbUrl || '',
+      foundMbid: release.mbid || '',
+      foundRgId: release.releaseGroupId || ''
+    };
+    if (!navigator.onLine) return empty;
+
+    let mbid = isUuid(release.mbid) ? release.mbid : '';
+    let rgId = isUuid(release.releaseGroupId) ? release.releaseGroupId : '';
+
+    // 1. Direct Cover Art Archive lookup if we already have a MusicBrainz UUID
+    if (mbid || rgId) {
+      const caa = await fetchCoverArtArchiveDataUrl(mbid, rgId);
+      if (caa) {
+        return {
+          dataUrl: caa.dataUrl,
+          blob: null,
+          resolvedCoverUrl: caa.sourceUrl,
+          foundMbid: mbid,
+          foundRgId: rgId
+        };
+      }
+    }
+
+    // 2. Fast, keyless, CORS-friendly iTunes artwork lookup (returns real offline base64 image)
+    const itunes = await fetchItunesCoverDataUrl(release);
+    if (itunes) {
+      return {
+        dataUrl: itunes.dataUrl,
+        blob: null,
+        resolvedCoverUrl: itunes.sourceUrl,
+        foundMbid: mbid,
+        foundRgId: rgId
+      };
+    }
+
+    // 3. If item came from Discogs (no MBID), ask MusicBrainz quietly for a Cover Art Archive match
+    if (!skipMbSearch && !mbid && (release.barcode || (release.artist && release.title))) {
       try {
         let mbMatches = [];
         if (release.barcode && normalizeBarcode(release.barcode).length >= 8) {
@@ -3341,9 +3600,15 @@ button {
           mbMatches = await searchMusicBrainzByText(release.artist, release.title);
         }
         for (const match of mbMatches.slice(0, 3)) {
-          const caaBlob = await fetchCoverArtArchiveBlob(match.mbid, match.releaseGroupId);
-          if (caaBlob) {
-            return { blob: caaBlob, foundMbid: match.mbid, foundRgId: match.releaseGroupId };
+          const caa = await fetchCoverArtArchiveDataUrl(match.mbid, match.releaseGroupId);
+          if (caa) {
+            return {
+              dataUrl: caa.dataUrl,
+              blob: null,
+              resolvedCoverUrl: caa.sourceUrl,
+              foundMbid: match.mbid,
+              foundRgId: match.releaseGroupId
+            };
           }
         }
       } catch {
@@ -3351,13 +3616,22 @@ button {
       }
     }
 
-    // 3. Last resort: attempt direct fetch of Discogs cover URL (may be blocked by CORS on i.discogs.com)
-    if (release.coverImageUrl || release.thumbUrl) {
-      const dBlob = await fetchDiscogsCoverBlob(release.coverImageUrl, release.thumbUrl);
-      if (dBlob) return { blob: dBlob, foundMbid: mbid, foundRgId: rgId };
+    // 4. Last resort: direct fetch of coverImageUrl / thumbUrl (CORS permitting)
+    const directCandidates = [release.coverImageUrl, release.thumbUrl].filter(Boolean);
+    for (const url of directCandidates) {
+      const dataUrl = await fetchImageAsDataUrl(url, 8000);
+      if (dataUrl) {
+        return {
+          dataUrl,
+          blob: null,
+          resolvedCoverUrl: url,
+          foundMbid: mbid,
+          foundRgId: rgId
+        };
+      }
     }
 
-    return { blob: null, foundMbid: mbid, foundRgId: rgId };
+    return empty;
   }
 
   // ------------------------------------------------------------------------
@@ -3444,7 +3718,7 @@ button {
       source: 'discogs',
       discogsId: rel.id ? String(rel.id) : '',
       mbid: '',
-      releaseGroupId: rel.master_id ? String(rel.master_id) : '',
+      releaseGroupId: '',
       title: title || 'Sem título',
       artist: artist || 'Artista desconhecido',
       year: rel.year ? String(rel.year).replace(/[^0-9]/g, '').slice(0, 4) : '',
@@ -3524,26 +3798,12 @@ button {
     return results.map((r) => mapDiscogsResult(r, ''));
   }
 
-  // Discogs cover image fetcher returning offline Blob (resized to crisp JPEG)
+  // Discogs cover image helper (kept for compatibility; delegates to fetchImageAsDataUrl)
   async function fetchDiscogsCoverBlob(coverUrl, thumbUrl) {
     const candidates = [coverUrl, thumbUrl].filter(Boolean);
     for (const url of candidates) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 9000);
-      try {
-        const res = await fetch(url, { signal: controller.signal, mode: 'cors' });
-        if (res.ok) {
-          const blob = await res.blob();
-          if (blob && blob.size > 0 && blob.type.startsWith('image/')) {
-            clearTimeout(timer);
-            return await compressBlobToJpeg(blob);
-          }
-        }
-      } catch {
-        // Continue to next candidate
-      } finally {
-        clearTimeout(timer);
-      }
+      const dataUrl = await fetchImageAsDataUrl(url, 8000);
+      if (dataUrl) return dataUrlToBlob(dataUrl);
     }
     return null;
   }
@@ -3655,13 +3915,15 @@ button {
       triggerBtn.textContent = 'A guardar capa…';
     }
 
-    let coverBlob = null;
-    let foundMbid = release.mbid || '';
-    let foundRgId = release.releaseGroupId || '';
+    let coverDataUrl = '';
+    let resolvedCoverUrl = release.coverImageUrl || release.thumbUrl || '';
+    let foundMbid = isUuid(release.mbid) ? release.mbid : '';
+    let foundRgId = isUuid(release.releaseGroupId) ? release.releaseGroupId : '';
 
     if (navigator.onLine) {
       const coverResult = await fetchBestCoverBlob(release);
-      coverBlob = coverResult.blob;
+      if (coverResult.dataUrl) coverDataUrl = coverResult.dataUrl;
+      if (coverResult.resolvedCoverUrl) resolvedCoverUrl = coverResult.resolvedCoverUrl;
       if (coverResult.foundMbid) foundMbid = coverResult.foundMbid;
       if (coverResult.foundRgId) foundRgId = coverResult.foundRgId;
     }
@@ -3680,10 +3942,11 @@ button {
       barcode: normalizeBarcode(release.barcode),
       format: release.format || 'CD',
       trackCount: Number(release.trackCount) || 0,
-      coverImageUrl: release.coverImageUrl || release.thumbUrl || '',
+      coverImageUrl: resolvedCoverUrl,
       location: '',
       notes: '',
-      coverBlob,
+      coverDataUrl,
+      coverBlob: null,
       addedAt: new Date().toISOString()
     };
 
@@ -3692,12 +3955,13 @@ button {
       state.cds.push(record);
       renderCollection();
       renderBackupStats();
+      updateCoverSyncUI();
 
       showToast(
-        coverBlob
+        coverDataUrl
           ? `«${record.title}» guardado com capa offline.`
           : record.coverImageUrl
-            ? `«${record.title}» guardado (capa disponível online; pode enviar foto para offline).`
+            ? `«${record.title}» guardado (capa em cache quando online; pode enviar foto para offline).`
             : `«${record.title}» guardado (sem capa disponível).`,
         'success'
       );
@@ -3786,7 +4050,7 @@ button {
 
   function renderCollection() {
     const total = state.cds.length;
-    const withCovers = state.cds.filter((cd) => cd.coverBlob instanceof Blob).length;
+    const withCovers = state.cds.filter(hasOfflineCover).length;
     const artistCount = new Set(state.cds.map((cd) => normalizeText(cd.artist)).filter(Boolean)).size;
 
     const statsEl = $('collection-stats');
@@ -3858,18 +4122,20 @@ button {
       const coverWrap = document.createElement('div');
       coverWrap.className = 'cd-cover';
 
-      const coverUrl = getCoverUrl(cd) || (navigator.onLine && cd.coverImageUrl ? cd.coverImageUrl : null);
+      const localCoverUrl = getCoverUrl(cd);
+      // Do NOT gate cd.coverImageUrl on navigator.onLine so Service Worker COVER_CACHE serves cached covers offline
+      const coverUrl = localCoverUrl || cd.coverImageUrl || null;
       if (coverUrl) {
         const img = document.createElement('img');
         img.src = coverUrl;
         img.alt = `Capa de ${cd.title} de ${cd.artist}`;
         img.loading = 'lazy';
         img.decoding = 'async';
-        if (!getCoverUrl(cd)) img.referrerPolicy = 'no-referrer';
+        if (!localCoverUrl) img.referrerPolicy = 'no-referrer';
         img.addEventListener('error', () => {
           coverWrap.textContent = '';
           coverWrap.appendChild(buildCoverFallback(cd.title));
-        });
+        }, { once: true });
         coverWrap.appendChild(img);
       } else {
         coverWrap.appendChild(buildCoverFallback(cd.title));
@@ -4300,12 +4566,13 @@ button {
   // ------------------------------------------------------------------------
   function renderBackupStats() {
     const total = state.cds.length;
-    const withCovers = state.cds.filter((cd) => cd.coverBlob instanceof Blob).length;
+    const withCovers = state.cds.filter(hasOfflineCover).length;
     const artists = new Set(state.cds.map((cd) => normalizeText(cd.artist)).filter(Boolean)).size;
 
     $('stat-total-cds').textContent = String(total);
     $('stat-covers-count').textContent = String(withCovers);
     $('stat-artists-count').textContent = String(artists);
+    updateCoverSyncUI();
 
     if (state.storageEstimate && Number.isFinite(state.storageEstimate.usage)) {
       const used = formatBytes(state.storageEstimate.usage);
@@ -4369,8 +4636,12 @@ button {
           addedAt: cd.addedAt || new Date().toISOString()
         };
 
-        if (includeCovers && cd.coverBlob instanceof Blob) {
-          entry.coverDataUrl = await blobToDataUrl(cd.coverBlob);
+        if (includeCovers) {
+          if (typeof cd.coverDataUrl === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(cd.coverDataUrl)) {
+            entry.coverDataUrl = cd.coverDataUrl;
+          } else if (cd.coverBlob instanceof Blob && cd.coverBlob.size > 0) {
+            entry.coverDataUrl = await blobToDataUrl(cd.coverBlob);
+          }
         }
         items.push(entry);
       }
@@ -4427,14 +4698,17 @@ button {
         const artist = String(raw.artist || '').trim();
         if (!title && !artist) continue;
 
-        const coverBlob = raw.coverDataUrl ? dataUrlToBlob(raw.coverDataUrl) : null;
-        if (coverBlob) coverCount++;
+        const validDataUrl =
+          typeof raw.coverDataUrl === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(raw.coverDataUrl)
+            ? raw.coverDataUrl
+            : '';
+        if (validDataUrl) coverCount++;
 
         validItems.push({
           id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateId(),
           discogsId: raw.discogsId ? String(raw.discogsId).trim() : '',
-          mbid: typeof raw.mbid === 'string' ? raw.mbid.trim() : '',
-          releaseGroupId: typeof raw.releaseGroupId === 'string' ? raw.releaseGroupId.trim() : '',
+          mbid: isUuid(raw.mbid) ? raw.mbid.trim() : '',
+          releaseGroupId: isUuid(raw.releaseGroupId) ? raw.releaseGroupId.trim() : '',
           title: title || 'Sem título',
           artist: artist || 'Artista desconhecido',
           year: String(raw.year || '').replace(/[^0-9]/g, '').slice(0, 4),
@@ -4447,7 +4721,8 @@ button {
           coverImageUrl: typeof raw.coverImageUrl === 'string' ? raw.coverImageUrl.trim() : '',
           location: String(raw.location || '').trim(),
           notes: String(raw.notes || '').trim(),
-          coverBlob,
+          coverDataUrl: validDataUrl,
+          coverBlob: null,
           addedAt: typeof raw.addedAt === 'string' ? raw.addedAt : new Date().toISOString()
         });
       }
@@ -4544,16 +4819,18 @@ button {
 
     const coverWrap = $('detail-cover-wrap');
     coverWrap.textContent = '';
-    const coverUrl = getCoverUrl(cd) || (navigator.onLine && cd.coverImageUrl ? cd.coverImageUrl : null);
+    const localCoverUrl = getCoverUrl(cd);
+    // Allow Service Worker COVER_CACHE to serve cached external covers even when offline
+    const coverUrl = localCoverUrl || cd.coverImageUrl || null;
     if (coverUrl) {
       const img = document.createElement('img');
       img.src = coverUrl;
       img.alt = `Capa de ${cd.title}`;
-      if (!getCoverUrl(cd)) img.referrerPolicy = 'no-referrer';
+      if (!localCoverUrl) img.referrerPolicy = 'no-referrer';
       img.addEventListener('error', () => {
         coverWrap.textContent = '';
         coverWrap.appendChild(buildCoverFallback(cd.title));
-      });
+      }, { once: true });
       coverWrap.appendChild(img);
     } else {
       coverWrap.appendChild(buildCoverFallback(cd.title));
@@ -4565,6 +4842,7 @@ button {
 
     const specs = $('detail-specs');
     specs.textContent = '';
+    const offlineStatus = hasOfflineCover(cd) ? 'Guardada no dispositivo' : 'Não guardada';
     const rows = [
       ['Ano', cd.year || '—'],
       ['Editora', cd.label || '—'],
@@ -4572,10 +4850,11 @@ button {
       ['Código de barras', cd.barcode || '—'],
       ['País / Formato', [cd.country, cd.format].filter(Boolean).join(' · ') || '—'],
       ['Prateleira / Local', cd.location || '—'],
-      ['Capa offline', cd.coverBlob instanceof Blob ? 'Guardada no dispositivo' : 'Não guardada'],
+      ['Capa offline', offlineStatus],
       ['Adicionado em', formatDatePT(cd.addedAt)]
     ];
 
+    let offlineDd = null;
     for (const [k, v] of rows) {
       const row = document.createElement('div');
       row.className = 'stats-row';
@@ -4583,11 +4862,21 @@ button {
       dt.textContent = k;
       const dd = document.createElement('dd');
       dd.textContent = v;
+      if (k === 'Capa offline') offlineDd = dd;
       if (k === 'Código de barras' || k === 'Ano' || k === 'Faixas') {
         dd.className = 'tabular';
       }
       row.append(dt, dd);
       specs.appendChild(row);
+    }
+
+    // If not stored inline in IndexedDB yet, check if the Service Worker has cached the image URL
+    if (!hasOfflineCover(cd) && cd.coverImageUrl && offlineDd && 'caches' in window) {
+      caches.match(cd.coverImageUrl, { ignoreVary: true }).then((hit) => {
+        if (hit && state.activeDetailId === cd.id && offlineDd) {
+          offlineDd.textContent = 'Em cache offline';
+        }
+      }).catch(() => {});
     }
 
     const notesWrap = $('detail-notes-wrap');
@@ -4636,9 +4925,9 @@ button {
 
     const fileInput = $('edit-cover-input');
     const selectedFile = fileInput.files && fileInput.files[0];
-    let uploadedBlob = null;
+    let uploadedDataUrl = '';
     if (selectedFile) {
-      uploadedBlob = await compressBlobToJpeg(selectedFile);
+      uploadedDataUrl = (await blobToCompressedDataUrl(selectedFile)) || '';
     }
 
     const existing = id ? state.cds.find((c) => c.id === id) : null;
@@ -4651,7 +4940,8 @@ button {
           barcode: normalizeBarcode($('edit-barcode').value),
           location: $('edit-location').value.trim(),
           notes: $('edit-notes').value.trim(),
-          coverBlob: uploadedBlob || existing.coverBlob || null
+          coverDataUrl: uploadedDataUrl || existing.coverDataUrl || '',
+          coverBlob: uploadedDataUrl ? null : existing.coverBlob || null
         })
       : {
           id: generateId(),
@@ -4667,7 +4957,8 @@ button {
           trackCount: 0,
           location: $('edit-location').value.trim(),
           notes: $('edit-notes').value.trim(),
-          coverBlob: uploadedBlob,
+          coverDataUrl: uploadedDataUrl,
+          coverBlob: null,
           addedAt: new Date().toISOString()
         };
 
@@ -4750,6 +5041,138 @@ button {
 
   function updateOnlineBanner() {
     $('offline-banner').hidden = navigator.onLine;
+    updateCoverSyncUI();
+  }
+
+  function updateCoverSyncUI() {
+    const missing = state.cds.filter((cd) => !hasOfflineCover(cd)).length;
+    const syncBar = $('cover-sync-bar');
+    const syncText = $('cover-sync-text');
+    const syncBtnCol = $('btn-collection-sync-covers');
+    const syncBtnBackup = $('btn-sync-covers');
+
+    if (state.isSyncingCovers) {
+      if (syncBar) syncBar.hidden = false;
+      if (syncBtnCol) syncBtnCol.disabled = true;
+      if (syncBtnBackup) {
+        syncBtnBackup.hidden = false;
+        syncBtnBackup.disabled = true;
+      }
+      return;
+    }
+
+    if (syncBtnCol) syncBtnCol.disabled = false;
+    if (syncBtnBackup) {
+      syncBtnBackup.disabled = false;
+      syncBtnBackup.textContent =
+        missing === 1 ? 'Guardar 1 capa em falta offline' : `Guardar ${missing} capas em falta offline`;
+      syncBtnBackup.hidden = missing === 0 || !navigator.onLine;
+    }
+
+    if (syncBar && syncText) {
+      if (missing > 0 && navigator.onLine) {
+        syncBar.hidden = false;
+        syncText.textContent =
+          missing === 1
+            ? '1 capa ainda não está guardada offline.'
+            : `${missing} capas ainda não estão guardadas offline.`;
+      } else {
+        syncBar.hidden = true;
+      }
+    }
+  }
+
+  // Silently migrate older IndexedDB coverBlob entries to inline coverDataUrl (immune to iOS WebKit Blob issues)
+  async function migrateLegacyCoverBlobs() {
+    let migrated = 0;
+    for (const cd of state.cds) {
+      if (
+        !(typeof cd.coverDataUrl === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(cd.coverDataUrl)) &&
+        cd.coverBlob instanceof Blob &&
+        cd.coverBlob.size > 0
+      ) {
+        try {
+          const dataUrl = await blobToCompressedDataUrl(cd.coverBlob);
+          if (dataUrl) {
+            cd.coverDataUrl = dataUrl;
+            cd.coverBlob = null;
+            revokeCoverUrl(cd.id);
+            await dbPut(cd);
+            migrated++;
+          }
+        } catch {
+          // Keep original Blob if migration fails
+        }
+      }
+    }
+    if (migrated > 0) {
+      renderCollection();
+      renderBackupStats();
+    }
+  }
+
+  async function syncMissingOfflineCovers(options = {}) {
+    const silent = Boolean(options.silent);
+    if (state.isSyncingCovers || !navigator.onLine) return;
+
+    const missing = state.cds.filter((cd) => !hasOfflineCover(cd));
+    if (missing.length === 0) {
+      if (!silent) showToast('Todas as capas já estão guardadas offline.', 'success');
+      updateCoverSyncUI();
+      return;
+    }
+
+    state.isSyncingCovers = true;
+    const syncText = $('cover-sync-text');
+    const syncBtnBackup = $('btn-sync-covers');
+    updateCoverSyncUI();
+
+    let savedCount = 0;
+    try {
+      for (let i = 0; i < missing.length; i++) {
+        if (!navigator.onLine) break;
+        const cd = missing[i];
+        const progress = `A guardar capas offline (${i + 1}/${missing.length})…`;
+        if (syncText) syncText.textContent = progress;
+        if (syncBtnBackup) syncBtnBackup.textContent = progress;
+
+        // Avoid spamming MusicBrainz during silent startup backfill; iTunes + CAA cover most albums fast
+        const res = await fetchBestCoverBlob(cd, { skipMbSearch: silent });
+        if (res.dataUrl) {
+          cd.coverDataUrl = res.dataUrl;
+          cd.coverBlob = null;
+          if (res.resolvedCoverUrl) cd.coverImageUrl = res.resolvedCoverUrl;
+          if (res.foundMbid && !cd.mbid) cd.mbid = res.foundMbid;
+          if (res.foundRgId && !cd.releaseGroupId) cd.releaseGroupId = res.foundRgId;
+          revokeCoverUrl(cd.id);
+          await dbPut(cd);
+          savedCount++;
+        }
+        // Gentle pause between requests
+        if (i < missing.length - 1) await sleep(220);
+      }
+
+      if (savedCount > 0) {
+        renderCollection();
+        renderBackupStats();
+        if (state.activeDetailId) {
+          const activeEl = $('detail-modal');
+          if (activeEl && !activeEl.hidden) openDetailModal(state.activeDetailId);
+        }
+        await requestPersistentStorage(false);
+        showToast(
+          savedCount === 1
+            ? '1 capa guardada para consulta offline.'
+            : `${savedCount} capas guardadas para consulta offline.`,
+          'success'
+        );
+      } else if (!silent) {
+        showToast('Não foi possível obter automaticamente as capas em falta (pode enviar fotos).', '');
+      }
+    } finally {
+      state.isSyncingCovers = false;
+      updateCoverSyncUI();
+    }
   }
 
   // ------------------------------------------------------------------------
@@ -4824,13 +5247,23 @@ button {
 
   function registerServiceWorker() {
     if (!('serviceWorker' in navigator)) return;
-    window.addEventListener('load', () => {
+    const doRegister = () => {
       navigator.serviceWorker
         .register('./sw.js', { scope: './' })
+        .then((reg) => {
+          if (reg && typeof reg.update === 'function') {
+            reg.update().catch(() => {});
+          }
+        })
         .catch(() => {
           // Non-fatal in unsupported dev contexts
         });
-    });
+    };
+    if (document.readyState === 'complete') {
+      doRegister();
+    } else {
+      window.addEventListener('load', doRegister, { once: true });
+    }
   }
 
   // ------------------------------------------------------------------------
@@ -4994,14 +5427,18 @@ button {
       btn.textContent = 'A procurar…';
       try {
         const res = await fetchBestCoverBlob(cd);
-        if (!res.blob) {
+        if (!res.dataUrl) {
           showToast('Não foi possível obter a capa offline (pode enviar uma foto).', '');
         } else {
-          cd.coverBlob = res.blob;
+          cd.coverDataUrl = res.dataUrl;
+          cd.coverBlob = null;
+          if (res.resolvedCoverUrl) cd.coverImageUrl = res.resolvedCoverUrl;
           if (res.foundMbid && !cd.mbid) cd.mbid = res.foundMbid;
           if (res.foundRgId && !cd.releaseGroupId) cd.releaseGroupId = res.foundRgId;
+          revokeCoverUrl(cd.id);
           await dbPut(cd);
           renderCollection();
+          renderBackupStats();
           openDetailModal(cd.id);
           await requestPersistentStorage(false);
           showToast('Capa guardada offline com sucesso.', 'success');
@@ -5018,14 +5455,17 @@ button {
       if (!file) return;
       const cd = state.cds.find((c) => c.id === state.activeDetailId);
       if (!cd) return;
-      const blob = await compressBlobToJpeg(file);
-      if (!blob) {
+      const dataUrl = await blobToCompressedDataUrl(file);
+      if (!dataUrl) {
         showToast('Formato de imagem inválido.', 'error');
         return;
       }
-      cd.coverBlob = blob;
+      cd.coverDataUrl = dataUrl;
+      cd.coverBlob = null;
+      revokeCoverUrl(cd.id);
       await dbPut(cd);
       renderCollection();
+      renderBackupStats();
       openDetailModal(cd.id);
       await requestPersistentStorage(false);
       showToast('Foto da capa guardada offline.', 'success');
@@ -5082,8 +5522,15 @@ button {
       }
     });
 
+    // Offline cover sync buttons
+    $('btn-sync-covers').addEventListener('click', () => syncMissingOfflineCovers({ silent: false }));
+    $('btn-collection-sync-covers').addEventListener('click', () => syncMissingOfflineCovers({ silent: false }));
+
     // Online / offline listeners
-    window.addEventListener('online', updateOnlineBanner);
+    window.addEventListener('online', () => {
+      updateOnlineBanner();
+      syncMissingOfflineCovers({ silent: true });
+    });
     window.addEventListener('offline', updateOnlineBanner);
 
     // PWA install prompt events
@@ -5127,6 +5574,15 @@ button {
 
     renderCollection();
     await requestPersistentStorage(false);
+
+    // Upgrade legacy Blob covers to inline Data URLs and quietly backfill missing offline covers
+    await migrateLegacyCoverBlobs();
+    updateCoverSyncUI();
+    if (navigator.onLine && state.cds.some((cd) => !hasOfflineCover(cd))) {
+      setTimeout(() => {
+        syncMissingOfflineCovers({ silent: true });
+      }, 600);
+    }
   }
 
   if (document.readyState === 'loading') {

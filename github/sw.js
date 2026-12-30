@@ -1,7 +1,9 @@
 'use strict';
 
-const CACHE_VERSION = 'discoteca-shell-v5';
-const RUNTIME_CACHE = 'discoteca-runtime-v5';
+const CACHE_VERSION = 'discoteca-shell-v6';
+const RUNTIME_CACHE = 'discoteca-runtime-v6';
+const COVER_CACHE = 'discoteca-covers-v1';
+const MAX_COVER_CACHE_ITEMS = 600;
 
 const APP_SHELL = [
   './',
@@ -34,7 +36,7 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  const allowed = new Set([CACHE_VERSION, RUNTIME_CACHE]);
+  const allowed = new Set([CACHE_VERSION, RUNTIME_CACHE, COVER_CACHE]);
   event.waitUntil(
     caches.keys()
       .then((keys) =>
@@ -54,15 +56,27 @@ self.addEventListener('message', (event) => {
   }
 });
 
+// JSON metadata APIs are never cached in the Service Worker
 function isExternalApiRequest(url) {
   return (
     url.hostname === 'api.discogs.com' ||
-    url.hostname.endsWith('.discogs.com') ||
     url.hostname === 'musicbrainz.org' ||
     url.hostname.endsWith('.musicbrainz.org') ||
-    url.hostname === 'coverartarchive.org' ||
-    url.hostname.endsWith('.coverartarchive.org') ||
-    url.hostname.endsWith('.archive.org')
+    url.hostname === 'itunes.apple.com'
+  );
+}
+
+// External album cover image hosts — cached Cache-First for offline display
+function isCoverImageHost(url) {
+  const h = url.hostname.toLowerCase();
+  return (
+    h === 'i.discogs.com' ||
+    h === 'st.discogs.com' ||
+    h === 'coverartarchive.org' ||
+    h.endsWith('.coverartarchive.org') ||
+    h === 'archive.org' ||
+    h.endsWith('.archive.org') ||
+    h.endsWith('.mzstatic.com')
   );
 }
 
@@ -73,6 +87,21 @@ function isCacheableThirdPartyAsset(url) {
     url.hostname === 'unpkg.com' ||
     url.hostname === 'cdn.jsdelivr.net'
   );
+}
+
+async function trimCache(cacheName, maxItems) {
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    if (keys.length > maxItems) {
+      const removeCount = keys.length - maxItems;
+      for (let i = 0; i < removeCount; i++) {
+        await cache.delete(keys[i]);
+      }
+    }
+  } catch {
+    // Ignore cache trim errors
+  }
 }
 
 self.addEventListener('fetch', (event) => {
@@ -88,8 +117,33 @@ self.addEventListener('fetch', (event) => {
 
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
-  // Never cache MusicBrainz / Cover Art Archive in SW (covers are persisted as Blobs in IndexedDB)
+  // Never cache metadata JSON APIs in SW
   if (isExternalApiRequest(url)) return;
+
+  // Cover art images: Cache-First (accepts both CORS ok and opaque responses)
+  if (isCoverImageHost(url)) {
+    event.respondWith(
+      caches.open(COVER_CACHE).then(async (cache) => {
+        const cached = await cache.match(request, { ignoreVary: true });
+        if (cached) return cached;
+        try {
+          const response = await fetch(request);
+          if (response && (response.ok || response.type === 'opaque')) {
+            // Only cache actual image responses or opaque responses (never HTML/404 errors)
+            const contentType = response.headers.get('content-type') || '';
+            if (response.type === 'opaque' || contentType.startsWith('image/')) {
+              await cache.put(request, response.clone());
+              event.waitUntil(trimCache(COVER_CACHE, MAX_COVER_CACHE_ITEMS));
+            }
+          }
+          return response;
+        } catch {
+          return cached || Response.error();
+        }
+      })
+    );
+    return;
+  }
 
   // Navigation requests: network-first with cached index.html fallback
   if (request.mode === 'navigate') {
